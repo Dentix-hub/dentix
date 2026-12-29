@@ -53,9 +53,15 @@ def _seed(url: str, tenant_id: int = 98001) -> None:
                     (98011, %s, 'pr18_manager', 'mgr98@example.invalid', 'hash', 'Manager', 'manager',
                      0, FALSE, 'all_assigned', TRUE, TRUE, FALSE, 0, 3000.00, 100.00, '2026-01-01'),
                     (98012, %s, 'pr18_future_cairo', 'fut98@example.invalid', 'hash', 'FutureCairo', 'assistant',
-                     0, FALSE, 'all_assigned', TRUE, TRUE, FALSE, 0, 3100.00, 0, '2026-03-02')
+                     0, FALSE, 'all_assigned', TRUE, TRUE, FALSE, 0, 3100.00, 0, '2026-03-02'),
+                    (98013, %s, 'pr18_fee', 'fee98@example.invalid', 'hash', 'Fee', 'manager',
+                     0, FALSE, 'all_assigned', TRUE, TRUE, FALSE, 0, 4000, 1000, '2026-01-01'),
+                    (98014, %s, 'pr18_bonus', 'bonus98@example.invalid', 'hash', 'Bonus', 'manager',
+                     0, FALSE, 'all_assigned', TRUE, TRUE, FALSE, 0, 4000, 0, '2026-01-01'),
+                    (98015, %s, 'pr18_mid', 'mid98@example.invalid', 'hash', 'Mid', 'assistant',
+                     0, FALSE, 'all_assigned', TRUE, TRUE, FALSE, 0, 3100, 0, '2026-03-16')
                 """,
-                (tenant_id, tenant_id, tenant_id),
+                (tenant_id,) * 6,
             )
             cur.execute(
                 """
@@ -132,6 +138,26 @@ def test_pr18_payroll_manager_fees_bonus_timezone_and_lock_order_pg15() -> None:
                     )
                     assert "error" in res_over
 
+                    # T-058 exact fee and bonus examples require separate employees.
+                    now = datetime(2026, 3, 31, 12, 0, tzinfo=timezone.utc)
+                    for uid, base, extra in [(98013, 6000, 0), (98014, 4000, 500)]:
+                        result = await svc.process_salary_payment(
+                            user_id=uid, current_user=admin, month="2026-03", amount=base,
+                            bonuses=extra, is_partial=False, days_worked=31, notes="Exact", now_utc=now,
+                        )
+                        assert result.get("success") is True, result
+                        repeat = await svc.process_salary_payment(
+                            user_id=uid, current_user=admin, month="2026-03", amount=1,
+                            is_partial=True, days_worked=31, notes="Repeat", now_utc=now,
+                        )
+                        assert "error" in repeat
+                        report = await svc.get_salary_status_for_month("2026-03", now_utc=now)
+                        employee = next(e for e in report["employees"] if e["id"] == uid)
+                        assert employee["appointment_earnings"] == base - 4000
+                        assert employee["paid_base_amount"] == base
+                        assert employee["paid_amount"] == base + extra
+                        assert employee["remaining_amount"] == 0
+
                     # ---- T-059a: Clinic-local timezone boundary (Cairo UTC+2: 2026-03-01 22:30 UTC == 2026-03-02 00:30 Cairo) ----
                     # Employee 98012 has hire_date 2026-03-02 -> payable at 22:30 UTC (already March 2 in Cairo!),
                     # blocked at 21:30 UTC (still March 1 in Cairo!).
@@ -179,6 +205,32 @@ def test_pr18_payroll_manager_fees_bonus_timezone_and_lock_order_pg15() -> None:
                     assert p_old.is_reversed is True
                     assert p_new.is_reversed is False
                     assert Decimal(str(p_new.amount)) == Decimal("100.00")
+                # T-059 repeat the race for a mid-month hire with a bonus.
+                async def mid_payment(amount, bonus):
+                    async with maker() as session:
+                        return await AccountingService(session, tenant_id).process_salary_payment(
+                            user_id=98015, current_user=await session.get(models.User, 98010),
+                            month="2026-03", amount=amount, bonuses=bonus, is_partial=True,
+                            days_worked=16, notes="Mid-month", now_utc=now,
+                        )
+
+                first = await mid_payment(300, 50)
+                async with maker() as session:
+                    reversal, second = await asyncio.gather(
+                        AccountingService(session, tenant_id).reverse_salary_payment(
+                            first["payment_id"], "Correction", await session.get(models.User, 98010)
+                        ),
+                        mid_payment(400, 25),
+                    )
+                    assert reversal["success"] and second["success"]
+                async with maker() as session:
+                    report = await AccountingService(session, tenant_id).get_salary_status_for_month(
+                        "2026-03", now_utc=now
+                    )
+                    mid = next(e for e in report["employees"] if e["id"] == 98015)
+                    assert mid["days_worked"] == 16 and mid["payable_amount"] == 1600
+                    assert mid["paid_base_amount"] == 400 and mid["paid_amount"] == 425
+                    assert mid["remaining_amount"] == 1200
             finally:
                 await engine.dispose()
 

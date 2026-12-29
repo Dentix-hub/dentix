@@ -12,17 +12,20 @@ export default function DoctorCompensationEquation({
     collected = 0,
     labCost = 0,
     commissionPercent = 0,
+    postedCommission,
+    fixedSalaryPeriod,
     fixedSalary = 0,
     totalDue = 0,
 }) {
     const { t } = useTranslation();
 
     const commissionBase = Math.max(0, Number(collected || 0) - Number(labCost || 0));
-    const commissionAmount = Number(((commissionBase * (Number(commissionPercent || 0) / 100)) || 0).toFixed(2));
+    const isPosted = postedCommission != null;
+    const commissionAmount = isPosted ? postedCommission : Number(((commissionBase * (Number(commissionPercent || 0) / 100)) || 0).toFixed(2));
     const authoritativeTotal = Number(totalDue || 0);
-    const periodFixedSalary = authoritativeTotal > 0
+    const periodFixedSalary = fixedSalaryPeriod ?? (authoritativeTotal > 0
         ? Math.max(0, Number((authoritativeTotal - commissionAmount).toFixed(2)))
-        : Math.max(0, Number(fixedSalary || 0));
+        : Math.max(0, Number(fixedSalary || 0)));
 
     return (
         <div className="p-5 rounded-card border border-border bg-card space-y-4">
@@ -43,17 +46,17 @@ export default function DoctorCompensationEquation({
                 </div>
                 <div className="p-3.5 space-y-1 text-center">
                     <span className="text-[11px] font-semibold text-text-secondary block">
-                        <span className="me-1 text-text-muted" aria-hidden="true">−</span>
+                        {!isPosted && <span className="me-1 text-text-muted" aria-hidden="true">−</span>}
                         {t('finance.expenses.lab_order_costs', 'تكلفة طلبات المعمل')}
                     </span>
                     <Money amount={labCost} size="sm" />
                 </div>
                 <div className="p-3.5 space-y-1 text-center bg-primary/5">
                     <span className="text-[11px] font-semibold text-primary block tabular-nums">
-                        <span className="me-1 text-text-muted" aria-hidden="true">=</span>
-                        {t('finance.compensation.commission_calc', 'العمولة')} ({commissionPercent}%)
+                        {!isPosted && <span className="me-1 text-text-muted" aria-hidden="true">=</span>}
+                        {t('finance.compensation.commission_calc', 'العمولة')} {!isPosted && `(${commissionPercent}%)`}
                     </span>
-                    <Money amount={commissionAmount} size="sm" />
+                    <div data-testid="doctor-period-commission"><Money amount={commissionAmount} size="sm" /></div>
                 </div>
                 <div className="p-3.5 space-y-1 text-center">
                     <span className="text-[11px] font-semibold text-text-secondary block">

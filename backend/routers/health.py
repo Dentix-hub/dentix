@@ -37,7 +37,7 @@ router = APIRouter(prefix="/health", tags=["Health"])
 # Track when the app started
 APP_START_TIME = time.time()
 
-DEFAULT_COMPATIBLE_SCHEMA_REVISIONS: frozenset[str] = frozenset({"20261226a007"})
+DEFAULT_COMPATIBLE_SCHEMA_REVISIONS: frozenset[str] = frozenset({"20261229a001"})
 
 
 def get_compatible_schema_revisions() -> frozenset[str]:

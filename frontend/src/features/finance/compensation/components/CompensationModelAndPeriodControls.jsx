@@ -26,7 +26,7 @@ export default function CompensationModelAndPeriodControls({
     const [effectiveFrom, setEffectiveFrom] = useState('2026-01-01');
     const [policyRef, setPolicyRef] = useState('');
     const [postDeparturePolicyRef, setPostDeparturePolicyRef] = useState('');
-    const [periodMonth, setPeriodMonth] = useState('2026-03');
+    const [periodMonth, setPeriodMonth] = useState('');
     const [savingPolicy, setSavingPolicy] = useState(false);
     const [closingPeriod, setClosingPeriod] = useState(false);
     const [error, setError] = useState(null);
@@ -50,7 +50,7 @@ export default function CompensationModelAndPeriodControls({
             const res = await createDoctorPolicy(payload);
             if (onPolicyCreated) onPolicyCreated(res?.data?.data ?? res?.data ?? res);
         } catch (err) {
-            setError(err?.response?.data?.detail || err?.message || 'Failed to save policy');
+            setError(err?.response?.data?.detail?.message || err?.message || 'Failed to save policy');
         } finally {
             setSavingPolicy(false);
         }
@@ -63,7 +63,7 @@ export default function CompensationModelAndPeriodControls({
             const res = await closeCommissionPeriod(periodMonth);
             if (onPeriodClosed) onPeriodClosed(res?.data?.data ?? res?.data ?? res);
         } catch (err) {
-            setError(err?.response?.data?.detail || err?.message || 'Failed to close period');
+            setError(err?.response?.data?.detail?.message || err?.message || 'Failed to close period');
         } finally {
             setClosingPeriod(false);
         }
@@ -176,7 +176,7 @@ export default function CompensationModelAndPeriodControls({
                     <button
                         type="button"
                         onClick={handleClosePeriod}
-                        disabled={closingPeriod}
+                        disabled={closingPeriod || !periodMonth || periodLocks.some(lock => lock.is_closed && lock.period_month === periodMonth)}
                         className="rounded-md border border-border bg-surface-muted px-3 py-1.5 text-sm font-medium"
                     >
                         {closingPeriod ? 'Closing...' : 'Close Period'}

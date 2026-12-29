@@ -108,6 +108,7 @@ vi.mock('@/hooks/usePatientDetails', () => ({
         refetch: vi.fn(),
     }),
     useCreatePayment: () => ({ mutate: vi.fn() }),
+    useVoidPayment: () => ({ mutateAsync: vi.fn() }),
     useDeletePayment: () => ({ mutate: vi.fn() }),
     usePatientClinicalPlans: (...args) => mockUsePatientClinicalPlans(...args),
     useCreatePatientClinicalPlan: () => mockUseCreatePatientClinicalPlan(),

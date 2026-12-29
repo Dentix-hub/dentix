@@ -41,16 +41,22 @@ export function adaptPatientsReport(raw = {}) {
     const patientsList = Array.isArray(raw?.patients) ? raw.patients : [];
     const totalCount = Number(raw?.total ?? patientsList.length);
 
-    const patients = patientsList.map((p) => ({
-        patient_id: p.patient_id || p.id,
-        file_number: p.file_number || p.patient_id,
-        patient_name: p.patient_name || p.name || '—',
-        patient_phone: p.patient_phone || p.phone || '',
-        invoiced_in_period: Number(p.total_invoiced ?? 0),
-        paid_in_period: Number(p.total_paid ?? 0),
-        period_balance: Number(p.outstanding_balance ?? 0),
-        all_time_outstanding: Number(p.all_time_outstanding ?? 0),
-    }));
+    const patients = patientsList.map((p) => {
+        const resolvedFile = Object.prototype.hasOwnProperty.call(p, 'clinic_file_number')
+            ? p.clinic_file_number
+            : (p.file_number ?? null);
+        return {
+            patient_id: p.patient_id || p.id,
+            clinic_file_number: resolvedFile,
+            file_number: resolvedFile,
+            patient_name: p.patient_name || p.name || '—',
+            patient_phone: p.patient_phone || p.phone || '',
+            invoiced_in_period: Number(p.total_invoiced ?? 0),
+            paid_in_period: Number(p.total_paid ?? 0),
+            period_balance: Number(p.outstanding_balance ?? 0),
+            all_time_outstanding: Number(p.all_time_outstanding ?? 0),
+        };
+    });
 
     // Never derive aggregate cards from the currently loaded page. The server
     // summary is tenant/query scoped and independent of pagination.

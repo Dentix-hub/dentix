@@ -6,6 +6,7 @@ import { Check, AlertCircle, AlertTriangle, FlaskConical } from 'lucide-react';
 
 import DentixBottomSheet from '@/shared/ui/DentixBottomSheet';
 import { toast } from '@/shared/ui';
+import { useFencedOperations } from '@/pwa/useFencedOperations';
 import logger from '@/utils/logger';
 import { formatApiError } from '@/utils/formatApiError';
 import {
@@ -152,6 +153,7 @@ export default function QuickTreatmentSheet({
         status: 'pending',
     });
     const [isRecordingPayment, setIsRecordingPayment] = useState(false);
+    const [labFencedConfirmed, setLabFencedConfirmed] = useState(false);
     const [paymentAmount, setPaymentAmount] = useState('');
     const [paymentNotes, setPaymentNotes] = useState('');
     const [isSubmittingPayment, setIsSubmittingPayment] = useState(false);
@@ -623,6 +625,15 @@ export default function QuickTreatmentSheet({
         patientLabOrdersList,
     ]);
 
+    const labFencedOps = useFencedOperations({
+        operation: 'lab_payment.create',
+        targetId: linkedLabOrder ? `${linkedLabOrder.laboratory_id}:${linkedLabOrder.id}` : '__none__',
+    });
+
+    useEffect(() => {
+        setLabFencedConfirmed(false);
+    }, [linkedLabOrder?.id, isRecordingPayment]);
+
     // Hydrate the editable lab fields from the linked order once it is known so
     // delivery_date/status/cost can be edited without losing the association.
     useEffect(() => {
@@ -883,17 +894,26 @@ export default function QuickTreatmentSheet({
             toast.error(msg);
             return;
         }
+        if (labFencedOps.length > 0 && !labFencedConfirmed) {
+            return;
+        }
         setIsSubmittingPayment(true);
         try {
-            await createLabPayment(linkedLabOrder.laboratory_id, {
+            const payload = {
                 lab_order_id: linkedLabOrder.id,
                 amount: amt,
                 notes: paymentNotes || undefined,
-            });
+            };
+            if (labFencedOps.length > 0 && labFencedConfirmed) {
+                await createLabPayment(linkedLabOrder.laboratory_id, payload, { confirmNewAfterFenced: true });
+            } else {
+                await createLabPayment(linkedLabOrder.laboratory_id, payload);
+            }
             toast.success(t('quick_treatment_sheet.payment_success', 'تم تسجيل الدفعة بنجاح'));
             setIsRecordingPayment(false);
             setPaymentAmount('');
             setPaymentNotes('');
+            setLabFencedConfirmed(false);
             const patientId = patient?.id || initialData?.patient_id;
             if (queryClient) {
                 queryClient.invalidateQueries({ queryKey: financeKeys.all });
@@ -909,8 +929,7 @@ export default function QuickTreatmentSheet({
             }
             await onRefetch?.();
         } catch (err) {
-            const detail = err.response?.data?.detail;
-            const msg = typeof detail === 'string' ? detail : t('labs.details.payments.messages.add_fail', 'فشل تسجيل الدفعة');
+            const msg = formatApiError(err, t('labs.details.payments.messages.add_fail', 'فشل تسجيل الدفعة'));
             setPaymentError(msg);
             toast.error(msg);
         } finally {
@@ -2145,6 +2164,9 @@ export default function QuickTreatmentSheet({
                             paymentError={paymentError}
                             setPaymentError={setPaymentError}
                             handleRecordLabPayment={handleRecordLabPayment}
+                            fencedOperations={labFencedOps}
+                            fencedConfirmed={labFencedConfirmed}
+                            onFencedConfirmChange={setLabFencedConfirmed}
                             isMultiTooth={isMultiTooth}
                             isCombinedTreatment={isCombinedTreatment}
                             selectedTeethFdi={combinedFdiTeeth}

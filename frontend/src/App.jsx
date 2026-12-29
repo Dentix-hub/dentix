@@ -85,6 +85,7 @@ import { useUIStore } from '@/store/ui.store';
 import ImpersonationBar from '@/components/common/ImpersonationBar';
 import { InstallPrompt } from '@/components/InstallPrompt';
 import NetworkStatusBanner from '@/shared/ui/NetworkStatusBanner';
+import FinancialReconciliationBanner from '@/shared/ui/FinancialReconciliationBanner';
 import { BUILD_INFO } from '@/config/buildInfo';
 
 function ModuleRouteGuard({ modules, children }) {
@@ -178,6 +179,7 @@ function AppRoutes() {
                 <RoutePerfDiagnostics />
                 <ImpersonationBar />
                 <NetworkStatusBanner />
+                <FinancialReconciliationBanner />
                 <Suspense fallback={<LoadingSpinner />}>
                     <Routes>
                         <Route path="/login" element={<Navigate to={postLoginTarget} replace />} />

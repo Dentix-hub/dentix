@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
+import { MemoryRouter, useNavigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 import PaymentsPage from '../features/finance/pages/PaymentsPage';
@@ -149,6 +149,125 @@ describe('Finance Payments V2 Components & Page', () => {
                 expect(screen.getByText('لا توجد سندات تحصيل')).toBeDefined();
             });
         });
+
+        it('keeps file_number filter separate from initialPatientId and displays unassigned label without PK fallback', async () => {
+            const unassignedPayment = {
+                id: 103,
+                patient_id: 200,
+                patient_name: 'مريض بدون ملف',
+                patient_clinic_file_number: null,
+                patient_file_number: 200,
+                amount: 300,
+                date: '2026-08-15T12:00:00',
+                notes: 'دفعة غير مخصصة',
+            };
+            billingApi.getPayments.mockResolvedValue({
+                data: { data: [unassignedPayment] },
+            });
+            patientsApi.getPatients.mockResolvedValue({
+                data: { data: [{ id: 200, name: 'مريض متصادم', clinic_file_number: 198 }] },
+            });
+
+            render(
+                <QueryClientProvider client={createTestQueryClient()}>
+                    <MemoryRouter initialEntries={['/finance/payments?file_number=٢٠٠']}>
+                        <PaymentsPage />
+                    </MemoryRouter>
+                </QueryClientProvider>
+            );
+
+            await waitFor(() => {
+                expect(billingApi.getPayments).toHaveBeenCalledWith(expect.objectContaining({
+                    file_number: '200',
+                }));
+                expect(screen.getAllByText(/غير مخصص/).length).toBeGreaterThan(0);
+            });
+            expect(billingApi.getPayments.mock.calls[0][0].patient_id).toBeUndefined();
+
+            fireEvent.click(screen.getByText('تسجيل دفعة جديدة'));
+            await waitFor(() => expect(screen.getByRole('combobox')).toHaveValue(''));
+        });
+
+        it('distinguishes absent vs explicit empty file_number in the same QueryClient warm cache', async () => {
+            const pay5 = {
+                id: 511,
+                patient_id: 501,
+                patient_name: 'Cache Pay File 5',
+                patient_clinic_file_number: 5,
+                patient_file_number: 5,
+                amount: 111,
+                date: '2026-08-15T10:00:00',
+                notes: 'file 5 payment',
+            };
+            const payUnassigned = {
+                id: 512,
+                patient_id: 502,
+                patient_name: 'Cache Pay Unassigned',
+                patient_clinic_file_number: null,
+                patient_file_number: 502,
+                amount: 222,
+                date: '2026-08-15T11:00:00',
+                notes: 'unassigned payment',
+            };
+
+            billingApi.getPayments.mockImplementation(async (params) => {
+                if (Object.prototype.hasOwnProperty.call(params, 'file_number')) {
+                    if (params.file_number === '5') {
+                        return { data: { data: [pay5] } };
+                    }
+                    throw { response: { status: 400 } };
+                }
+                return { data: { data: [pay5, payUnassigned] } };
+            });
+
+            let navFn;
+            function NavHarness() {
+                navFn = useNavigate();
+                return null;
+            }
+
+            const sharedQc = createTestQueryClient();
+            render(
+                <QueryClientProvider client={sharedQc}>
+                    <MemoryRouter initialEntries={['/finance/payments']}>
+                        <NavHarness />
+                        <PaymentsPage />
+                    </MemoryRouter>
+                </QueryClientProvider>,
+            );
+
+            await waitFor(() => {
+                expect(screen.getAllByText('Cache Pay File 5').length).toBeGreaterThan(0);
+                expect(screen.getAllByText('Cache Pay Unassigned').length).toBeGreaterThan(0);
+            });
+
+            await act(async () => {
+                navFn('/finance/payments?file_number=5');
+            });
+            await waitFor(() => {
+                expect(screen.getAllByText('Cache Pay File 5').length).toBeGreaterThan(0);
+                expect(screen.queryAllByText('Cache Pay Unassigned')).toHaveLength(0);
+            });
+
+            billingApi.getPayments.mockClear();
+            await act(async () => {
+                navFn('/finance/payments?file_number=');
+            });
+            await waitFor(() => {
+                expect(billingApi.getPayments).toHaveBeenCalledWith(
+                    expect.objectContaining({ file_number: '' }),
+                );
+                expect(screen.queryAllByText('Cache Pay File 5')).toHaveLength(0);
+                expect(screen.queryAllByText('Cache Pay Unassigned')).toHaveLength(0);
+                expect(screen.getByLabelText('0 EGP')).toBeInTheDocument();
+            });
+
+            fireEvent.click(screen.getByRole('button', { name: /مسح/ }));
+            await waitFor(() => {
+                expect(screen.getAllByText('Cache Pay File 5').length).toBeGreaterThan(0);
+                expect(screen.getAllByText('Cache Pay Unassigned').length).toBeGreaterThan(0);
+            });
+        });
     });
 
     describe('<PaymentDetailDrawer />', () => {
@@ -198,8 +317,8 @@ describe('Finance Payments V2 Components & Page', () => {
             patientsApi.getPatients.mockResolvedValueOnce({
                 data: {
                     data: [
-                        { id: 1, name: 'خالد عمر', file_number: 201 },
-                        { id: 2, name: 'منى جمال', file_number: 202 },
+                        { id: 1, name: 'خالد عمر', clinic_file_number: 201, file_number: 201 },
+                        { id: 2, name: 'منى جمال', clinic_file_number: 202, file_number: 202 },
                     ],
                 },
             });

@@ -22,7 +22,7 @@ bookkeeping writes their login performs use narrow explicit bypass scopes.
 import logging
 from contextlib import asynccontextmanager
 
-from sqlalchemy import or_, select
+from sqlalchemy import inspect as sa_inspect, or_, select
 from sqlalchemy.orm import joinedload
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -72,25 +72,29 @@ async def lookup_user_for_authentication(
         system_user = result.scalars().first()
         user_id = system_user.id if system_user is not None else None
         tenant_id = system_user.tenant_id if system_user is not None else None
+        if system_user is not None and hasattr(system_db, "expunge_all"):
+            system_db.expunge_all()
+        await _audit_bootstrap(
+            user_id=user_id,
+            tenant_id=tenant_id,
+            username=username,
+            reason=reason,
+            system_db=system_db,
+        )
 
     if tenant_id is not None:
         _bind_tenant(db, tenant_id)
         # Re-read through the normal request session so the returned row is
         # attached to that tenant-scoped transaction for post-auth updates.
-        result = await db.execute(_identity_stmt(username))
+        # Use primary-key lookup (still subject to FORCE RLS) instead of
+        # repeating the normalized username/email expression scan.
+        result = await db.execute(_identity_by_id_stmt(user_id))
         user = result.scalars().first()
     else:
         # A contextless super-admin row cannot be loaded by the app role. It is
         # detached after the system lookup and is explicitly attached again
         # only inside post_auth_write_scope when a bookkeeping write is needed.
         user = system_user
-
-    await _audit_bootstrap(
-        user_id=user_id,
-        tenant_id=tenant_id,
-        username=username,
-        reason=reason,
-    )
 
     return user
 
@@ -124,12 +128,26 @@ def _identity_stmt(username: str):
     )
 
 
+def _identity_by_id_stmt(user_id: int):
+    return (
+        select(models.User)
+        .where(models.User.id == user_id)
+        # Login/refresh touch user.tenant right after resolution; eager
+        # load so no lazy IO happens outside the bootstrap scope.
+        .options(
+            joinedload(models.User.tenant).joinedload(models.Tenant.subscription_plan),
+            joinedload(models.User.tenant).joinedload(models.Tenant.future_plan),
+        )
+    )
+
+
 async def _audit_bootstrap(
     *,
     user_id: int | None,
     tenant_id: int | None,
     username: str,
     reason: str,
+    system_db: AsyncSession | None = None,
 ) -> bool:
     """Persist one bootstrap audit entry without making auth depend on it."""
 
@@ -145,13 +163,27 @@ async def _audit_bootstrap(
         )
         await target_db.commit()
 
+    if system_db is not None:
+        try:
+            await _write(system_db)
+            return True
+        except Exception:
+            try:
+                await system_db.rollback()
+            except Exception:
+                pass
+            # Auditing must never break authentication itself, but failures are
+            # security-relevant and must be visible in logs.
+            logger.exception("auth_bootstrap audit write failed")
+            return False
+
     try:
         from backend.database import system_session_scope
 
         # Keep audit failure/commit isolated from the request transaction so a
         # best-effort audit cannot expire or roll back the authenticated row.
-        async with system_session_scope() as system_db:
-            await _write(system_db)
+        async with system_session_scope() as scoped_db:
+            await _write(scoped_db)
         return True
     except Exception:
         # Auditing must never break authentication itself, but failures are
@@ -165,7 +197,9 @@ async def post_auth_write_scope(db: AsyncSession, user: models.User | None):
     """Scope for post-authentication writes to the ``users`` row.
 
     - Staff identity: the session was already re-bound to its tenant by the
-      bootstrap lookup, so writes run normally under FORCE RLS.
+      bootstrap lookup, so writes run normally under FORCE RLS. If the row was
+      detached to release a pooled connection across bcrypt, re-read it under
+      the tenant-bound session before yielding.
     - Super-admin identity (no tenant exists): the write runs inside an
       explicit bypass scope — the same audited escape hatch used for
       maintenance operations — because no tenant can ever satisfy the policy.
@@ -180,6 +214,17 @@ async def post_auth_write_scope(db: AsyncSession, user: models.User | None):
             scoped_user = await system_db.merge(user)
             yield system_db, scoped_user
         return
+    if user is not None:
+        try:
+            is_detached = bool(sa_inspect(user).detached)
+        except Exception:
+            is_detached = False
+        if is_detached:
+            scoped_user = (
+                await db.execute(select(models.User).where(models.User.id == user.id))
+            ).scalars().first()
+            yield db, scoped_user if scoped_user is not None else user
+            return
     yield db, user
 
 

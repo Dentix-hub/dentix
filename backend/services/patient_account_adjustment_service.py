@@ -142,6 +142,7 @@ async def query_adjustment_summary_totals(
     end_exclusive: bool = False,
     doctor_id: Optional[int] = None,
     patient_assigned_doctor_id: Optional[int] = None,
+    include_archived_patients: bool = False,
 ) -> Dict[str, Decimal]:
     """Return aggregated active adjustment totals across a scope or period."""
     transfers_out_expr = case(
@@ -158,6 +159,13 @@ async def query_adjustment_summary_totals(
         ),
         else_=0,
     )
+    where_clauses = [
+        models.Patient.tenant_id == tenant_id,
+        models.PatientAccountAdjustment.tenant_id == tenant_id,
+        active_adjustment_filter(),
+    ]
+    if not include_archived_patients:
+        where_clauses.append(models.Patient.is_deleted.is_(False))
     stmt = (
         select(
             func.coalesce(func.sum(general_discount_amount_expr()), 0).label("general_discounts"),
@@ -170,12 +178,7 @@ async def query_adjustment_summary_totals(
             models.Patient,
             models.PatientAccountAdjustment.patient_id == models.Patient.id,
         )
-        .where(
-            models.Patient.tenant_id == tenant_id,
-            models.Patient.is_deleted.is_(False),
-            models.PatientAccountAdjustment.tenant_id == tenant_id,
-            active_adjustment_filter(),
-        )
+        .where(*where_clauses)
     )
     if patient_id is not None:
         stmt = stmt.where(models.PatientAccountAdjustment.patient_id == patient_id)
@@ -352,8 +355,10 @@ class PatientAccountAdjustmentService:
             models.Patient.is_deleted.is_(False),
             models.Patient.id.in_(ordered_ids),
         )
-        if for_update and self._is_postgres():
-            stmt = stmt.order_by(models.Patient.id.asc()).with_for_update()
+        if for_update:
+            stmt = stmt.execution_options(populate_existing=True)
+            if self._is_postgres():
+                stmt = stmt.order_by(models.Patient.id.asc()).with_for_update()
 
         rows = (await self.db.execute(stmt)).scalars().all()
         found = {int(p.id): p for p in rows}
@@ -626,6 +631,9 @@ class PatientAccountAdjustmentService:
         self,
         payload: schemas.PatientDiscountCreate,
         current_user: models.User,
+        *,
+        commit: bool = True,
+        defer_post_commit_effects: bool = False,
     ) -> Dict[str, Any]:
         await self._ensure_commercial_writes()
         amount = quantize_money(as_decimal(payload.amount))
@@ -633,6 +641,16 @@ class PatientAccountAdjustmentService:
             raise ValueError("Discount amount must be greater than zero")
 
         await self._get_or_lock_patients([payload.patient_id], for_update=True)
+        expected_file = getattr(payload, "expected_clinic_file_number", None)
+        if expected_file is not None:
+            from backend.services.patient_identity_service import verify_patient_identity
+
+            await verify_patient_identity(
+                self.db,
+                self.tenant_id,
+                payload.patient_id,
+                expected_clinic_file_number=expected_file,
+            )
         doctor_id = await self._validate_doctor_id(payload.doctor_id)
         summary = await self._compute_patient_summary(payload.patient_id)
 
@@ -654,6 +672,18 @@ class PatientAccountAdjustmentService:
         self.db.add(entry)
         await self.db.flush()
 
+        if isinstance(self.db, AsyncSession):
+            from backend.services.commission_service import CommissionService
+
+            comm_svc = CommissionService(self.db, self.tenant_id)
+            await comm_svc.reconcile_patient_allocations_after_adjustment(
+                payload.patient_id,
+                event_date=entry.date.date() if isinstance(entry.date, datetime) else await comm_svc._clinic_today(),
+                preferred_doctor_id=doctor_id,
+                reason_mode="discount_remainder",
+                commit=False,
+            )
+
         log_admin_action(
             db=self.db,
             admin_user=current_user,
@@ -669,15 +699,23 @@ class PatientAccountAdjustmentService:
             },
             tenant_id=self.tenant_id,
         )
-        await self.db.commit()
-        await self.db.refresh(entry)
-        invalidate_dashboard_cache(self.tenant_id)
+        if commit:
+            await self.db.commit()
+            await self.db.refresh(entry)
+            if not defer_post_commit_effects:
+                invalidate_dashboard_cache(self.tenant_id)
+        else:
+            await self.db.flush()
+            await self.db.refresh(entry)
         return (await self._serialize_rows([entry]))[0]
 
     async def create_refund(
         self,
         payload: schemas.PatientRefundCreate,
         current_user: models.User,
+        *,
+        commit: bool = True,
+        defer_post_commit_effects: bool = False,
     ) -> Dict[str, Any]:
         await self._ensure_commercial_writes()
         amount = quantize_money(as_decimal(payload.amount))
@@ -685,6 +723,16 @@ class PatientAccountAdjustmentService:
             raise ValueError("Refund amount must be greater than zero")
 
         await self._get_or_lock_patients([payload.patient_id], for_update=True)
+        expected_file = getattr(payload, "expected_clinic_file_number", None)
+        if expected_file is not None:
+            from backend.services.patient_identity_service import verify_patient_identity
+
+            await verify_patient_identity(
+                self.db,
+                self.tenant_id,
+                payload.patient_id,
+                expected_clinic_file_number=expected_file,
+            )
         summary = await self._compute_patient_summary(payload.patient_id)
 
         if amount > summary["net_paid"]:
@@ -711,6 +759,18 @@ class PatientAccountAdjustmentService:
         self.db.add(entry)
         await self.db.flush()
 
+        if isinstance(self.db, AsyncSession):
+            from backend.services.commission_service import CommissionService
+
+            comm_svc = CommissionService(self.db, self.tenant_id)
+            await comm_svc.reconcile_patient_allocations_after_adjustment(
+                payload.patient_id,
+                event_date=entry.date.date() if isinstance(entry.date, datetime) else await comm_svc._clinic_today(),
+                preferred_doctor_id=doctor_id,
+                reason_mode="refund_remainder",
+                commit=False,
+            )
+
         log_admin_action(
             db=self.db,
             admin_user=current_user,
@@ -726,15 +786,23 @@ class PatientAccountAdjustmentService:
             },
             tenant_id=self.tenant_id,
         )
-        await self.db.commit()
-        await self.db.refresh(entry)
-        invalidate_dashboard_cache(self.tenant_id)
+        if commit:
+            await self.db.commit()
+            await self.db.refresh(entry)
+            if not defer_post_commit_effects:
+                invalidate_dashboard_cache(self.tenant_id)
+        else:
+            await self.db.flush()
+            await self.db.refresh(entry)
         return (await self._serialize_rows([entry]))[0]
 
     async def create_credit_transfer(
         self,
         payload: schemas.PatientCreditTransferCreate,
         current_user: models.User,
+        *,
+        commit: bool = True,
+        defer_post_commit_effects: bool = False,
     ) -> List[Dict[str, Any]]:
         await self._ensure_commercial_writes()
         amount = quantize_money(as_decimal(payload.amount))
@@ -813,6 +881,18 @@ class PatientAccountAdjustmentService:
         self.db.add_all([out_entry, in_entry])
         await self.db.flush()
 
+        if isinstance(self.db, AsyncSession):
+            from backend.services.commission_service import CommissionService
+
+            comm_svc = CommissionService(self.db, self.tenant_id)
+            await comm_svc.reconcile_patient_allocations_after_adjustment(
+                payload.source_patient_id,
+                event_date=adj_date.date() if isinstance(adj_date, datetime) else await comm_svc._clinic_today(),
+                preferred_doctor_id=source_doctor_id,
+                reason_mode="transfer_remainder",
+                commit=False,
+            )
+
         log_admin_action(
             db=self.db,
             admin_user=current_user,
@@ -833,10 +913,16 @@ class PatientAccountAdjustmentService:
             },
             tenant_id=self.tenant_id,
         )
-        await self.db.commit()
-        await self.db.refresh(out_entry)
-        await self.db.refresh(in_entry)
-        invalidate_dashboard_cache(self.tenant_id)
+        if commit:
+            await self.db.commit()
+            await self.db.refresh(out_entry)
+            await self.db.refresh(in_entry)
+            if not defer_post_commit_effects:
+                invalidate_dashboard_cache(self.tenant_id)
+        else:
+            await self.db.flush()
+            await self.db.refresh(out_entry)
+            await self.db.refresh(in_entry)
         return await self._serialize_rows([out_entry, in_entry])
 
     async def void_adjustment(
@@ -888,6 +974,29 @@ class PatientAccountAdjustmentService:
             row.voided_at = now
             row.voided_by_user_id = actor_id
             row.void_reason = reason
+        await self.db.flush()
+
+        # Voiding a transfer_in reduces the destination patient's net cash; reconcile any
+        # allocation excess without auto-restoring allocations on refund/discount/transfer_out voids.
+        if isinstance(self.db, AsyncSession):
+            transfer_in_rows = sorted(
+                (r for r in rows_to_void if r.adjustment_type == "transfer_in"),
+                key=lambda r: int(r.patient_id),
+            )
+            if transfer_in_rows:
+                from backend.services.commission_service import CommissionService
+
+                comm_svc = CommissionService(self.db, self.tenant_id)
+                event_date = await comm_svc._clinic_today()
+                for row in transfer_in_rows:
+                    await comm_svc.reconcile_patient_allocations_after_adjustment(
+                        int(row.patient_id),
+                        event_date=event_date,
+                        preferred_doctor_id=row.doctor_id,
+                        reason_mode="transfer_void_remainder",
+                        basis_type="reversal",
+                        commit=False,
+                    )
 
         log_admin_action(
             db=self.db,

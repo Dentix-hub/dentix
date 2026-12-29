@@ -1,3 +1,6 @@
+import { useQuery } from '@tanstack/react-query';
+import { getCommissionPeriodLocks, getDoctorPolicies } from '@/api/financials';
+import CompensationModelAndPeriodControls from '../compensation/components/CompensationModelAndPeriodControls';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useParams, Link } from 'react-router-dom';
@@ -16,6 +19,42 @@ import DataTable from '../components/DataTable';
 import Money from '../components/Money';
 import DoctorCompensationEquation from '../compensation/components/DoctorCompensationEquation';
 import DoctorSettingsDrawer from '../compensation/components/DoctorSettingsDrawer';
+
+function DoctorPolicyPanel({ doctorId }) {
+    const policies = useQuery({
+        queryKey: ['finance', 'doctor-policies', doctorId],
+        queryFn: async () => {
+            const { data } = await getDoctorPolicies(doctorId);
+            return (data.data ?? data).policies;
+        },
+    });
+    const locks = useQuery({
+        queryKey: ['finance', 'commission-period-locks'],
+        queryFn: async () => {
+            const { data } = await getCommissionPeriodLocks();
+            return (data.data ?? data).period_locks;
+        },
+    });
+    if (policies.isError || locks.isError) {
+        return <p role="alert">Could not load compensation policies or period locks.</p>;
+    }
+    if (!policies.data || !locks.data) return null;
+    return (
+        <section>
+            <ul aria-label="Recorded compensation policies">
+                {policies.data.map(policy => (
+                    <li key={policy.id}>{policy.model} · {policy.effective_from} · {policy.policy_ref}</li>
+                ))}
+            </ul>
+            <CompensationModelAndPeriodControls
+                doctorId={doctorId}
+                periodLocks={locks.data}
+                onPolicyCreated={() => policies.refetch()}
+                onPeriodClosed={() => locks.refetch()}
+            />
+        </section>
+    );
+}
 
 /**
  * Routed Doctor Finance Detail Page (§22 MASTER_SPEC).
@@ -178,6 +217,8 @@ export default function DoctorDetailPage() {
                 collected={data?.collected || 0}
                 labCost={data?.lab_cost || 0}
                 commissionPercent={data?.commission_percent || 0}
+                postedCommission={data?.commission_source === 'postings' ? data.commission_amount : null}
+                fixedSalaryPeriod={data?.fixed_salary_period}
                 fixedSalary={data?.fixed_salary || 0}
                 totalDue={data?.total_due || 0}
             />
@@ -241,6 +282,9 @@ export default function DoctorDetailPage() {
                 )}
             </div>
 
+            {canConfigFinance && data && /^[1-9]\d*$/.test(doctorId) && (
+                <DoctorPolicyPanel key={doctorId} doctorId={Number(doctorId)} />
+            )}
             {/* Doctor Settings Drawer */}
             <DoctorSettingsDrawer
                 doctor={data ? { doctor_id: doctorId, doctor_name: data.doctor_name, commission_percent: data.commission_percent, fixed_salary: data.fixed_salary, hire_date: data.hire_date } : null}

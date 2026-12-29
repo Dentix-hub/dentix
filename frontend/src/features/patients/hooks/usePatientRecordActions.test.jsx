@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { usePatientRecordActions } from './usePatientRecordActions';
 import { toast } from '@/shared/ui';
-import { uploadAttachment } from '@/api';
+import { updatePatient, uploadAttachment } from '@/api';
 
 const mockDeleteTreatment = vi.fn();
 const mockUpdatePatientClinicalWorkItem = vi.fn();
@@ -287,5 +287,192 @@ describe('usePatientRecordActions.handleRemoveWorkItemOrTreatment', () => {
         expect(mockUpdatePatientClinicalWorkItem).toHaveBeenCalledWith('101', 77, { status: 'cancelled' });
         expect(mockDeleteTreatment).not.toHaveBeenCalled();
         expect(toast.success).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('usePatientRecordActions.handleSavePatient', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+    });
+
+    it('rethrows 409 conflict error, keeps edit modal open, and formats structured detail', async () => {
+        const conflictErr = new Error('Request failed with status code 409');
+        conflictErr.response = {
+            status: 409,
+            data: {
+                detail: {
+                    code: 'patient_version_conflict',
+                    message: 'Patient record was modified by another user. Reload and review before saving.',
+                    current_version: 3,
+                },
+            },
+        };
+        updatePatient.mockRejectedValueOnce(conflictErr);
+        const setIsEditPatientOpen = vi.fn();
+        const refetchPatient = vi.fn();
+
+        const { result } = renderHook(() =>
+            usePatientRecordActions({
+                id: '101',
+                patient: { id: 101, version: 2 },
+                navigate: vi.fn(),
+                t: (k) => k,
+                refetchPatient,
+                refetchAttachments: vi.fn(),
+                refetchHistory: vi.fn(),
+                refetchWorkspace: vi.fn(),
+                createPaymentMutate: vi.fn(),
+                deletePaymentMutate: vi.fn(),
+                setIsEditPatientOpen,
+                setIsPaymentModalOpen: vi.fn(),
+                setIsTreatmentSheetOpen: vi.fn(),
+                setIsRxModalOpen: vi.fn(),
+                setEditingTreatmentId: vi.fn(),
+                setNewTreatment: vi.fn(),
+                getInitialTreatment: () => ({}),
+            }),
+        );
+
+        await expect(
+            result.current.handleSavePatient({ phone: '01099998888', version: 2 }),
+        ).rejects.toBe(conflictErr);
+
+        expect(setIsEditPatientOpen).not.toHaveBeenCalled();
+        expect(refetchPatient).not.toHaveBeenCalled();
+        expect(toast.error).toHaveBeenCalledWith(
+            'common.error: Patient record was modified by another user. Reload and review before saving.',
+        );
+    });
+
+    it('does not close a newly reopened modal for the same patient when a slow save resolves', async () => {
+        let resolveSave;
+        const slowPromise = new Promise((resolve) => {
+            resolveSave = resolve;
+        });
+        updatePatient.mockReturnValueOnce(slowPromise);
+
+        const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+        queryClient.setQueryData(['patient', '101'], { id: 101, version: 1, phone: '01011111111' });
+        const setIsEditPatientOpen = vi.fn();
+        const refetchPatient = vi.fn().mockResolvedValue({});
+        const editModalSessionTokenRef = { current: 1 };
+
+        const wrapper = ({ children }) => (
+            <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+        );
+        const { result } = renderHook(
+            () =>
+                usePatientRecordActions({
+                    id: '101',
+                    patient: { id: 101, version: 1 },
+                    navigate: vi.fn(),
+                    t: (k) => k,
+                    refetchPatient,
+                    refetchAttachments: vi.fn(),
+                    refetchHistory: vi.fn(),
+                    refetchWorkspace: vi.fn(),
+                    createPaymentMutate: vi.fn(),
+                    deletePaymentMutate: vi.fn(),
+                    setIsEditPatientOpen,
+                    editModalSessionTokenRef,
+                    setIsPaymentModalOpen: vi.fn(),
+                    setIsTreatmentSheetOpen: vi.fn(),
+                    setIsRxModalOpen: vi.fn(),
+                    setEditingTreatmentId: vi.fn(),
+                    setNewTreatment: vi.fn(),
+                    getInitialTreatment: () => ({}),
+                }),
+            { wrapper },
+        );
+
+        let savePromise;
+        act(() => {
+            savePromise = result.current.handleSavePatient({ phone: '01099998888', version: 1 });
+        });
+
+        // User closes and reopens EditPatientModal for the same patient while PUT is in flight.
+        editModalSessionTokenRef.current = 3;
+
+        await act(async () => {
+            resolveSave({ data: { id: 101, version: 2, phone: '01099998888' } });
+            await savePromise;
+        });
+
+        expect(setIsEditPatientOpen).not.toHaveBeenCalled();
+        expect(queryClient.getQueryData(['patient', '101'])).toEqual({
+            id: 101,
+            version: 2,
+            phone: '01099998888',
+        });
+    });
+
+    it('updates only originating patient cache and never closes or refetches switched patient B', async () => {
+        let resolveSave;
+        const slowPromise = new Promise((resolve) => {
+            resolveSave = resolve;
+        });
+        updatePatient.mockReturnValueOnce(slowPromise);
+
+        const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+        queryClient.setQueryData(['patient', '101'], { id: 101, version: 1, phone: '01011111111' });
+        queryClient.setQueryData(['patient', '102'], { id: 102, version: 5, name: 'Patient B' });
+        const setIsEditPatientOpen = vi.fn();
+        const refetchPatient = vi.fn().mockResolvedValue({});
+        const editModalSessionTokenRef = { current: 1 };
+
+        const wrapper = ({ children }) => (
+            <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+        );
+        const { result, rerender } = renderHook(
+            ({ patientId }) =>
+                usePatientRecordActions({
+                    id: patientId,
+                    patient: { id: Number(patientId), version: 1 },
+                    navigate: vi.fn(),
+                    t: (k) => k,
+                    refetchPatient,
+                    refetchAttachments: vi.fn(),
+                    refetchHistory: vi.fn(),
+                    refetchWorkspace: vi.fn(),
+                    createPaymentMutate: vi.fn(),
+                    deletePaymentMutate: vi.fn(),
+                    setIsEditPatientOpen,
+                    editModalSessionTokenRef,
+                    setIsPaymentModalOpen: vi.fn(),
+                    setIsTreatmentSheetOpen: vi.fn(),
+                    setIsRxModalOpen: vi.fn(),
+                    setEditingTreatmentId: vi.fn(),
+                    setNewTreatment: vi.fn(),
+                    getInitialTreatment: () => ({}),
+                }),
+            { wrapper, initialProps: { patientId: '101' } },
+        );
+
+        let savePromise;
+        act(() => {
+            savePromise = result.current.handleSavePatient({ phone: '01077776666', version: 1 });
+        });
+
+        // Switch active patient A(101) -> B(102) while save for A is still in flight.
+        editModalSessionTokenRef.current = 2;
+        rerender({ patientId: '102' });
+
+        await act(async () => {
+            resolveSave({ data: { id: 101, version: 2, phone: '01077776666' } });
+            await savePromise;
+        });
+
+        expect(setIsEditPatientOpen).not.toHaveBeenCalled();
+        expect(refetchPatient).not.toHaveBeenCalled();
+        expect(queryClient.getQueryData(['patient', '101'])).toEqual({
+            id: 101,
+            version: 2,
+            phone: '01077776666',
+        });
+        expect(queryClient.getQueryData(['patient', '102'])).toEqual({
+            id: 102,
+            version: 5,
+            name: 'Patient B',
+        });
     });
 });

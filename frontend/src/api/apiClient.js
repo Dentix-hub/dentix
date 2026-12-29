@@ -5,10 +5,8 @@ import { useAuthStore } from '../store/auth.store';
 import { queryClient } from '../lib/queryClient';
 import { resolveApiBaseUrl, shouldUseSameOriginApi } from './apiOrigin';
 import { clearSessionCookieHint } from './authSession';
-import {
-    CONNECTION_STATES,
-    useConnectivityStore,
-} from '../pwa/connectivity/connectivityStore';
+import { assertWriteOnline } from './offlineWriteGuard';
+export { OFFLINE_WRITE_BLOCKED_EVENT, createOfflineWriteError } from './offlineWriteGuard';
 
 const getApiUrl = () => {
     const hostname = window.location.hostname;
@@ -55,20 +53,8 @@ function getCsrfTokenFromCookie() {
     return null;
 }
 
-// Offline write safety (plan §10.4): while the backend is confirmed
-// unreachable, state-changing requests fail immediately with a clear error
-// instead of hanging or appearing to succeed. Form state is preserved because
-// mutations simply reject; nothing is ever queued for silent replay.
-export const OFFLINE_WRITE_BLOCKED_EVENT = 'dentix:offline-write-blocked';
 export const CLIENT_UPGRADE_REQUIRED_EVENT = 'dentix:client-upgrade-required';
 export const CLIENT_CONTRACT_VERSION = '2';
-
-export function createOfflineWriteError() {
-    const error = new Error('OFFLINE_WRITE_BLOCKED');
-    error.code = 'OFFLINE_WRITE_BLOCKED';
-    error.isOfflineWriteBlock = true;
-    return error;
-}
 
 const OFFLINE_EXEMPT_PATHS = [
     '/api/v1/auth/token',
@@ -81,19 +67,10 @@ const OFFLINE_EXEMPT_PATHS = [
 api.interceptors.request.use(config => {
     const method = (config.method || 'get').toUpperCase();
 
-    const isBrowserOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
     if (['POST', 'PUT', 'DELETE', 'PATCH'].includes(method)
-        && (useConnectivityStore.getState().state === CONNECTION_STATES.OFFLINE || isBrowserOffline)
-        && !config._allowOffline) {
-        const url = config.url || '';
-        const isExempt = OFFLINE_EXEMPT_PATHS.some(p => url.includes(p));
-        if (!isExempt) {
-            logger.warn('[API] Write blocked while offline:', method, url);
-            // The user-facing toast is shown by the globally mounted
-            // NetworkStatusBanner (keeps i18n out of the api import chain).
-            window.dispatchEvent(new CustomEvent(OFFLINE_WRITE_BLOCKED_EVENT));
-            return Promise.reject(createOfflineWriteError());
-        }
+        && !config._allowOffline
+        && !OFFLINE_EXEMPT_PATHS.some(path => (config.url || '').includes(path))) {
+        assertWriteOnline();
     }
 
     // Attach v2 client contract version header to all state-changing requests.
@@ -155,6 +132,13 @@ export async function purgeSessionAndRedirect(reason = 'session_expired', { redi
         useTenantStore.getState().clearTenant?.();
     } catch (tenantCleanupError) {
         logger.warn('[API] Tenant cleanup failed during session cleanup', tenantCleanupError);
+    }
+
+    try {
+        const { resetRestoreEpochDiscovery } = await import('../pwa/restoreEpoch');
+        resetRestoreEpochDiscovery();
+    } catch (epochCleanupError) {
+        logger.warn('[API] Restore epoch reset failed during session cleanup', epochCleanupError);
     }
 
     try {

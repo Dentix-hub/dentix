@@ -10,11 +10,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import schemas, crud
 from backend.database import get_async_db
+from backend.schemas.billing import CreditAllocationRequest
 from backend.core.client_contract import (
     enforce_v2_financial_write_contract,
     parse_restore_epoch_header,
 )
-from backend.core.permissions import Permission, require_permission
+from backend.core.permissions import Permission, require_all_permissions, require_permission
 from backend.core.tenant_context import require_tenant_id
 from backend.core.limiter import limiter
 from backend.core.response import success_response, StandardResponse
@@ -24,7 +25,18 @@ from ..services.billing_service import (
     PaymentAlreadyVoidedError,
     PaymentVoidConflictError,
 )
-from ..services.financial_intent_service import FinancialIntentError, FinancialIntentService
+from ..services.commission_service import CommissionServiceError
+from ..services.financial_intent_service import (
+    FinancialIntentError,
+    FinancialIntentService,
+    raise_reconciliation_missing,
+    require_exact_money_match,
+    require_optional_bool_match,
+    require_optional_datetime_match,
+    require_optional_money_match,
+    require_optional_positive_int_match,
+    require_positive_int_ref,
+)
 from ..services.financial_visibility_service import get_financial_visibility_service
 from backend.services.tenant_time_service import get_tenant_timezone
 from backend.utils.tenant_time import tenant_day_utc_bounds_naive
@@ -92,18 +104,82 @@ async def create_payment(
             await db.rollback()
             raise HTTPException(
                 status_code=exc.status_code,
-                detail={"code": exc.code, "message": exc.message},
+                detail=exc.to_detail(),
             ) from exc
         if resolution.replayed:
-            orig_id = (resolution.result_ref or {}).get("payment_id")
-            stmt = (
-                select(models.Payment)
-                .where(models.Payment.id == orig_id, models.Payment.tenant_id == tenant_id)
-                .options(joinedload(models.Payment.patient))
-            )
-            orig = (await db.execute(stmt)).scalars().first()
+            try:
+                orig_id = require_positive_int_ref(
+                    resolution.result_ref,
+                    "payment_id",
+                    operation="payment.create",
+                )
+                require_optional_positive_int_match(
+                    resolution.result_ref,
+                    "patient_id",
+                    payment.patient_id,
+                    operation="payment.create",
+                )
+                stmt = (
+                    select(models.Payment)
+                    .where(
+                        models.Payment.id == orig_id,
+                        models.Payment.tenant_id == tenant_id,
+                        models.Payment.patient_id == payment.patient_id,
+                    )
+                    .options(joinedload(models.Payment.patient))
+                )
+                orig = (await db.execute(stmt)).scalars().first()
+                if orig is None:
+                    raise_reconciliation_missing("payment.create")
+                require_exact_money_match(
+                    payment.amount,
+                    orig.amount,
+                    operation="payment.create",
+                )
+                require_optional_datetime_match(
+                    payment.date,
+                    orig.date,
+                    operation="payment.create",
+                )
+                if (orig.payment_method or "").strip().lower() != (payment.payment_method or "").strip().lower():
+                    raise_reconciliation_missing("payment.create")
+                if payment.doctor_id is not None and orig.doctor_id != payment.doctor_id:
+                    raise_reconciliation_missing("payment.create")
+                if orig.notes != payment.notes:
+                    raise_reconciliation_missing("payment.create")
+                require_optional_positive_int_match(
+                    resolution.result_ref,
+                    "receipt_number",
+                    orig.receipt_number,
+                    operation="payment.create",
+                )
+                require_optional_money_match(
+                    resolution.result_ref,
+                    "amount",
+                    orig.amount,
+                    operation="payment.create",
+                )
+            except FinancialIntentError as exc:
+                await db.rollback()
+                raise HTTPException(
+                    status_code=exc.status_code,
+                    detail=exc.to_detail(),
+                ) from exc
             return success_response(data=orig, message="Payment recorded successfully")
         intent = resolution.intent
+    elif expected_restore_epoch is not None:
+        try:
+            await FinancialIntentService.verify_restore_gate_and_epoch(
+                db,
+                tenant_id=tenant_id,
+                expected_restore_epoch=expected_restore_epoch,
+            )
+        except FinancialIntentError as exc:
+            await db.rollback()
+            raise HTTPException(
+                status_code=exc.status_code,
+                detail=exc.to_detail(),
+            ) from exc
 
     service = BillingService(db, tenant_id)
     doctor_id = payment.doctor_id
@@ -130,6 +206,11 @@ async def create_payment(
             )
         await db.commit()
 
+        from backend.services.cache_service import invalidate_dashboard_cache
+
+        invalidate_dashboard_cache(tenant_id)
+        crud.billing.schedule_dashboard_precompute(tenant_id)
+
         stmt = (
             select(models.Payment)
             .where(models.Payment.id == result.id)
@@ -138,6 +219,9 @@ async def create_payment(
         db_res = await db.execute(stmt)
         result = db_res.scalars().first()
         return success_response(data=result, message="Payment recorded successfully")
+    except CommissionServiceError as e:
+        await db.rollback()
+        raise HTTPException(status_code=e.status_code, detail=e.detail) from e
     except PatientIdentityMismatchError as e:
         await db.rollback()
         raise HTTPException(status_code=409, detail={"code": e.code, "message": e.message}) from e
@@ -189,17 +273,64 @@ async def void_payment(
             await db.rollback()
             raise HTTPException(
                 status_code=exc.status_code,
-                detail={"code": exc.code, "message": exc.message},
+                detail=exc.to_detail(),
             ) from exc
         if resolution.replayed:
-            stmt = (
-                select(models.Payment)
-                .where(models.Payment.id == payment_id, models.Payment.tenant_id == tenant_id)
-                .options(joinedload(models.Payment.patient))
-            )
-            orig = (await db.execute(stmt)).scalars().first()
+            try:
+                orig_id = require_positive_int_ref(
+                    resolution.result_ref,
+                    "payment_id",
+                    operation="payment.void",
+                )
+                if orig_id != payment_id:
+                    raise_reconciliation_missing("payment.void")
+                stmt = (
+                    select(models.Payment)
+                    .where(
+                        models.Payment.id == orig_id,
+                        models.Payment.tenant_id == tenant_id,
+                        models.Payment.is_voided.is_(True),
+                    )
+                    .options(joinedload(models.Payment.patient))
+                )
+                orig = (await db.execute(stmt)).scalars().first()
+                if orig is None:
+                    raise_reconciliation_missing("payment.void")
+                if orig.void_reason != resolved_reason:
+                    raise_reconciliation_missing("payment.void")
+                require_optional_positive_int_match(
+                    resolution.result_ref,
+                    "receipt_number",
+                    orig.receipt_number,
+                    operation="payment.void",
+                )
+                require_optional_bool_match(
+                    resolution.result_ref,
+                    "is_voided",
+                    True,
+                    operation="payment.void",
+                )
+            except FinancialIntentError as exc:
+                await db.rollback()
+                raise HTTPException(
+                    status_code=exc.status_code,
+                    detail=exc.to_detail(),
+                ) from exc
             return success_response(data=orig, message="Payment voided successfully")
         intent = resolution.intent
+    elif expected_restore_epoch is not None:
+        try:
+            await FinancialIntentService.verify_restore_gate_and_epoch(
+                db,
+                tenant_id=tenant_id,
+                expected_restore_epoch=expected_restore_epoch,
+            )
+        except FinancialIntentError as exc:
+            await db.rollback()
+            raise HTTPException(
+                status_code=exc.status_code,
+                detail=exc.to_detail(),
+            ) from exc
 
     service = BillingService(db, tenant_id)
     try:
@@ -254,7 +385,7 @@ async def read_payments(
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
     patient_id: Optional[int] = None,
-    file_number: Optional[int] = None,
+    file_number: Annotated[Optional[str], Query(max_length=32)] = None,
     receipt_number: Optional[int] = None,
     payment_id: Optional[int] = None,
     doctor_id: Optional[int] = None,
@@ -263,16 +394,22 @@ async def read_payments(
 ):
     """List visible payments with separate patient_id, clinic_file_number, receipt_number, and payment_id filters."""
     from backend import models
+    from backend.services.patient_identity_service import PG_INT32_MAX, parse_clinic_file_number_filter
     from backend.utils.patient_search_normalization import normalize_digits
 
     tenant_id = require_tenant_id(current_user)
+    try:
+        parsed_file_number = parse_clinic_file_number_filter(file_number)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     visibility = get_financial_visibility_service(db, current_user, tenant_id)
     query = visibility.get_visible_payments_query()
 
     if patient_id is not None:
         query = query.where(models.Payment.patient_id == patient_id)
-    if file_number is not None:
-        query = query.where(models.Patient.clinic_file_number == file_number)
+    if parsed_file_number is not None:
+        query = query.where(models.Patient.clinic_file_number == parsed_file_number)
     if receipt_number is not None:
         query = query.where(models.Payment.receipt_number == receipt_number)
     if payment_id is not None:
@@ -288,15 +425,16 @@ async def read_payments(
             models.Patient.name.ilike(search_pattern),
             models.Payment.notes.ilike(search_pattern),
         ]
-        if text_search.isdigit():
+        if text_search and text_search.isascii() and text_search.isdigit():
             identifier = int(text_search)
-            predicates.extend(
-                [
-                    models.Payment.receipt_number == identifier,
-                    models.Payment.id == identifier,
-                    models.Patient.clinic_file_number == identifier,
-                ]
-            )
+            if 0 < identifier <= PG_INT32_MAX:
+                predicates.extend(
+                    [
+                        models.Payment.receipt_number == identifier,
+                        models.Payment.id == identifier,
+                        models.Patient.clinic_file_number == identifier,
+                    ]
+                )
         query = query.where(or_(*predicates))
 
     timezone_name = None
@@ -381,3 +519,107 @@ async def get_today_debtors_list(
     )
     debtors = await service.get_today_debtors_list()
     return success_response(data=debtors, message="Today's debtors retrieved")
+
+
+@router.post("/{payment_id}/allocations", response_model=StandardResponse[dict])
+@limiter.limit("15/minute")
+async def allocate_patient_credit(
+    request: Request,
+    payment_id: int,
+    payload: CreditAllocationRequest,
+    db: AsyncSession = Depends(get_async_db),
+    current_user: schemas.User = Depends(require_all_permissions(Permission.PAYMENT_CREATE, Permission.PAYMENT_VOID)),
+):
+    """Apply credit from one receipt to an existing treatment without recording cash."""
+    from sqlalchemy import select
+    from backend import models
+    from backend.models.commission import PaymentAllocation
+    from backend.services.billing_service import lock_patients_in_order
+    from backend.services.cache_service import invalidate_dashboard_cache
+    from backend.services.commission_service import CommissionService, _utc_now_naive
+    from backend.services.patient_identity_service import verify_patient_identity
+    from backend.services.payment_period import require_open_payment_period
+    from backend.utils.tenant_time import tenant_local_date
+
+    tenant_id = require_tenant_id(current_user)
+    operation = "payment.allocate"
+    key = enforce_v2_financial_write_contract(request, operation=operation)
+    epoch = parse_restore_epoch_header(request)
+    if not key or epoch is None:
+        raise HTTPException(422, "Idempotency key and restore epoch required.")
+    try:
+        resolution = await FinancialIntentService.reserve_or_replay(
+            db, tenant_id=tenant_id, actor_id=current_user.id, operation="payment.allocate",
+            target_id=str(payment_id), idempotency_key=key,
+            payload=payload.model_dump(mode="json"), expected_restore_epoch=epoch,
+        )
+        await lock_patients_in_order(db, tenant_id, [payload.patient_id])
+        try:
+            await verify_patient_identity(
+                db, tenant_id, payload.patient_id, require_explicit=True,
+                expected_clinic_file_number=payload.expected_clinic_file_number,
+            )
+        except ValueError as exc:
+            raise HTTPException(409, detail={"code": "patient_identity_mismatch"}) from exc
+
+        if resolution.replayed:
+            ref = resolution.result_ref
+            allocation_id = require_positive_int_ref(ref, "allocation_id", operation=operation)
+            row = await db.scalar(
+                select(PaymentAllocation).join(models.Payment, models.Payment.id == PaymentAllocation.payment_id)
+                .where(
+                    PaymentAllocation.tenant_id == tenant_id, PaymentAllocation.id == allocation_id,
+                    PaymentAllocation.payment_id == payment_id, PaymentAllocation.treatment_id == payload.treatment_id,
+                    PaymentAllocation.created_by_user_id == current_user.id,
+                    models.Payment.tenant_id == tenant_id, models.Payment.patient_id == payload.patient_id,
+                )
+            )
+            if row is None or ref != {"allocation_id": row.id, "allocation_date": row.allocation_date.isoformat()}:
+                raise_reconciliation_missing(operation)
+            require_exact_money_match(payload.amount, row.amount, operation=operation)
+            return success_response(data=ref)
+
+        now = _utc_now_naive()
+        await require_open_payment_period(db, tenant_id, now)
+        day = tenant_local_date(await get_tenant_timezone(db, tenant_id), now_utc=now)
+        (row,) = await CommissionService(db, tenant_id).allocate_payment(
+            payment_id, allocation_date=day, expected_patient_id=payload.patient_id,
+            explicit_splits=[(payload.treatment_id, payload.amount)], created_by_user_id=current_user.id,
+            commit=False,
+        )
+        ref = {"allocation_id": row.id, "allocation_date": day.isoformat()}
+        log_admin_action(
+            db=db, admin_user=current_user, tenant_id=tenant_id, target_user_id=current_user.id,
+            action="create", entity_type="payment_allocation", entity_id=row.id,
+            new_value={"payment_id": payment_id, "treatment_id": payload.treatment_id, "amount": str(row.amount)},
+            mandatory=True,
+        )
+        await FinancialIntentService.complete_intent(db, resolution.intent, ref)
+        await db.commit()
+        invalidate_dashboard_cache(tenant_id)
+        return success_response(data=ref)
+    except FinancialIntentError as exc:
+        await db.rollback()
+        raise HTTPException(exc.status_code, detail=exc.to_detail()) from exc
+    except CommissionServiceError as exc:
+        await db.rollback()
+        raise HTTPException(exc.status_code, detail=exc.detail) from exc
+    except Exception:
+        await db.rollback()
+        raise
+
+
+@router.get("/{payment_id}/allocation-options", response_model=StandardResponse[dict])
+async def patient_credit_options(
+    payment_id: int,
+    patient_id: int,
+    db: AsyncSession = Depends(get_async_db),
+    current_user: schemas.User = Depends(require_all_permissions(Permission.PAYMENT_CREATE, Permission.PAYMENT_VOID)),
+):
+    from backend.services.commission_service import CommissionService
+
+    service = CommissionService(db, require_tenant_id(current_user))
+    try:
+        return success_response(data=await service.credit_options(payment_id, patient_id))
+    except CommissionServiceError as exc:
+        raise HTTPException(exc.status_code, detail=exc.detail) from exc

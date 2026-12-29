@@ -1,15 +1,21 @@
 import asyncio
 import logging
-from datetime import datetime, date, timezone, timedelta
-from sqlalchemy import func, select, cast, case, text, Date as SADate
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+from sqlalchemy import and_, func, select, case
 from sqlalchemy.orm import joinedload, selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
 from backend import models, schemas
+from backend.core.money import as_decimal, quantize_money
 from backend.core.permissions import DOCTOR_ROLES
 from backend.services.cache_service import invalidate_dashboard_cache
 from backend.services.patient_account_adjustment_service import (
+    active_adjustment_filter,
     query_adjustment_summary_totals,
 )
+from backend.services.tenant_time_service import get_tenant_time_context
+from backend.utils.tenant_time import tenant_day_utc_bounds_naive
+from backend.services.patient_position_service import get_patient_position_totals
 from .patient import get_patient
 
 logger = logging.getLogger(__name__)
@@ -414,6 +420,12 @@ async def create_payment(
     if not payment_dict.get("tenant_id"):
         payment_dict["tenant_id"] = tenant_id
 
+    from backend.services.payment_period import require_open_payment_period
+
+    if payment_dict.get("date") is None:
+        payment_dict["date"] = datetime.now(timezone.utc).replace(tzinfo=None)
+    await require_open_payment_period(db, tenant_id, payment_dict["date"])
+
     # Sequential per-tenant receipt number (unique with tenant_id).
     payment_dict["receipt_number"] = await _next_receipt_number(db, tenant_id)
 
@@ -441,7 +453,7 @@ async def create_payment(
             attribute_names=["patient"],
         )
         _ = db_payment.patient.name if db_payment.patient else None
-    if not defer_post_commit_effects:
+    if commit and not defer_post_commit_effects:
         invalidate_dashboard_cache(tenant_id)
         schedule_dashboard_precompute(tenant_id)
     return db_payment
@@ -631,7 +643,9 @@ async def get_financial_stats(db: AsyncSession, tenant_id: int, doctor_id: int =
       Query 2 — Payment totals (all-time and today)
       Query 3 — Lab costs + Expenses (all-time and today)
     """
-    today_start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+    context = await get_tenant_time_context(db, tenant_id)
+    utc_start, utc_end = context.utc_start, context.utc_end
+    business_date = context.business_date
 
     # ------------------------------------------------------------------
     # Query 1: Treatment revenue — total cost, total discounts, today net
@@ -642,8 +656,13 @@ async def get_financial_stats(db: AsyncSession, tenant_id: int, doctor_id: int =
             func.sum(models.Treatment.discount).label("total_discount"),
             func.sum(
                 case(
-                    (models.Treatment.date >= today_start,
-                     models.Treatment.cost - models.Treatment.discount),
+                    (
+                        and_(
+                            models.Treatment.date >= utc_start,
+                            models.Treatment.date < utc_end,
+                        ),
+                        models.Treatment.cost - models.Treatment.discount,
+                    ),
                     else_=0,
                 )
             ).label("today_revenue"),
@@ -659,10 +678,10 @@ async def get_financial_stats(db: AsyncSession, tenant_id: int, doctor_id: int =
         treatment_base = treatment_base.where(models.Treatment.doctor_id == doctor_id)
 
     t_row = (await db.execute(treatment_base)).first()
-    total_treatments = float(t_row.total_cost or 0.0)
-    total_discounts  = float(t_row.total_discount or 0.0)
+    total_treatments = as_decimal(t_row.total_cost)
+    total_discounts  = as_decimal(t_row.total_discount)
     total_revenue    = total_treatments - total_discounts
-    today_revenue    = float(t_row.today_revenue or 0.0)
+    today_revenue    = as_decimal(t_row.today_revenue)
 
     # ------------------------------------------------------------------
     # Query 2: Payment totals — all-time and today
@@ -672,7 +691,13 @@ async def get_financial_stats(db: AsyncSession, tenant_id: int, doctor_id: int =
             func.sum(models.Payment.amount).label("total_received"),
             func.sum(
                 case(
-                    (models.Payment.date >= today_start, models.Payment.amount),
+                    (
+                        and_(
+                            models.Payment.date >= utc_start,
+                            models.Payment.date < utc_end,
+                        ),
+                        models.Payment.amount,
+                    ),
                     else_=0,
                 )
             ).label("today_received"),
@@ -680,7 +705,6 @@ async def get_financial_stats(db: AsyncSession, tenant_id: int, doctor_id: int =
         .join(models.Patient)
         .where(
             models.Patient.tenant_id == tenant_id,
-            models.Patient.is_deleted == False,  # noqa: E712
             models.Payment.is_voided.is_(False),
         )
     )
@@ -688,8 +712,8 @@ async def get_financial_stats(db: AsyncSession, tenant_id: int, doctor_id: int =
         payment_base = payment_base.where(models.Payment.doctor_id == doctor_id)
 
     p_row = (await db.execute(payment_base)).first()
-    total_received = float(p_row.total_received or 0.0)
-    today_received = float(p_row.today_received or 0.0)
+    total_received = as_decimal(p_row.total_received)
+    today_received = as_decimal(p_row.today_received)
 
     all_adj = await query_adjustment_summary_totals(
         db,
@@ -699,14 +723,31 @@ async def get_financial_stats(db: AsyncSession, tenant_id: int, doctor_id: int =
     today_adj = await query_adjustment_summary_totals(
         db,
         tenant_id,
-        start=today_start.replace(tzinfo=None),
+        start=utc_start,
+        end=utc_end,
+        end_exclusive=True,
         doctor_id=doctor_id,
     )
-    total_discounts += float(all_adj["general_discounts"])
+    all_cash_adj = await query_adjustment_summary_totals(
+        db,
+        tenant_id,
+        doctor_id=doctor_id,
+        include_archived_patients=True,
+    )
+    today_cash_adj = await query_adjustment_summary_totals(
+        db,
+        tenant_id,
+        start=utc_start,
+        end=utc_end,
+        end_exclusive=True,
+        doctor_id=doctor_id,
+        include_archived_patients=True,
+    )
+    total_discounts += all_adj["general_discounts"]
     total_revenue    = total_treatments - total_discounts
-    today_revenue   -= float(today_adj["general_discounts"])
-    total_received  += float(all_adj["cash_delta"])
-    today_received  += float(today_adj["cash_delta"])
+    today_revenue   -= today_adj["general_discounts"]
+    total_received  += all_cash_adj["external_cash_delta"]
+    today_received  += today_cash_adj["external_cash_delta"]
 
     # ------------------------------------------------------------------
     # Query 3: Lab costs + Expenses — all-time and today
@@ -718,7 +759,13 @@ async def get_financial_stats(db: AsyncSession, tenant_id: int, doctor_id: int =
                 func.sum(models.LabOrder.cost).label("total_lab"),
                 func.sum(
                     case(
-                        (models.LabOrder.order_date >= today_start, models.LabOrder.cost),
+                        (
+                            and_(
+                                models.LabOrder.order_date >= utc_start,
+                                models.LabOrder.order_date < utc_end,
+                            ),
+                            models.LabOrder.cost,
+                        ),
                         else_=0,
                     )
                 ).label("today_lab"),
@@ -735,7 +782,13 @@ async def get_financial_stats(db: AsyncSession, tenant_id: int, doctor_id: int =
             func.sum(models.LabPayment.amount).label("total_lab"),
             func.sum(
                 case(
-                    (models.LabPayment.date >= today_start, models.LabPayment.amount),
+                    (
+                        and_(
+                            models.LabPayment.date >= utc_start,
+                            models.LabPayment.date < utc_end,
+                        ),
+                        models.LabPayment.amount,
+                    ),
                     else_=0,
                 )
             ).label("today_lab"),
@@ -744,19 +797,19 @@ async def get_financial_stats(db: AsyncSession, tenant_id: int, doctor_id: int =
         )
 
     l_row = (await db.execute(lab_base)).first()
-    total_lab_costs = float(l_row.total_lab or 0.0)
-    today_lab_costs = float(l_row.today_lab or 0.0)
+    total_lab_costs = as_decimal(l_row.total_lab)
+    today_lab_costs = as_decimal(l_row.today_lab)
 
     if doctor_id:
         # Expenses are not doctor-specific; skip when filtering by doctor
-        total_expenses = 0.0
-        today_expenses = 0.0
+        total_expenses = Decimal("0.00")
+        today_expenses = Decimal("0.00")
     else:
         exp_base = select(
             func.sum(models.Expense.cost).label("total_expenses"),
             func.sum(
                 case(
-                    (models.Expense.date == date.today(), models.Expense.cost),
+                    (models.Expense.date == business_date, models.Expense.cost),
                     else_=0,
                 )
             ).label("today_expenses"),
@@ -765,27 +818,34 @@ async def get_financial_stats(db: AsyncSession, tenant_id: int, doctor_id: int =
         # Expenses query is folded into Query 3 logically but executed as a
         # lightweight single-table aggregate — still just 1 round-trip.
         e_row = (await db.execute(exp_base)).first()
-        total_expenses = float(e_row.total_expenses or 0.0)
-        today_expenses = float(e_row.today_expenses or 0.0)
+        total_expenses = as_decimal(e_row.total_expenses)
+        today_expenses = as_decimal(e_row.today_expenses)
 
     # ------------------------------------------------------------------
     # Derived aggregates
     # ------------------------------------------------------------------
-    outstanding       = total_revenue - total_received
-    today_outstanding = max(0, today_revenue - today_received)
+    position = await get_patient_position_totals(
+        db,
+        tenant_id,
+        doctor_id=doctor_id,
+    )
+    today_outstanding = max(Decimal("0.00"), today_revenue - today_received)
     net_profit        = total_received - total_expenses - total_lab_costs
 
     return {
-        "total_revenue":    total_revenue,
-        "total_received":   total_received,
-        "outstanding":      outstanding if outstanding > 0 else 0,
-        "total_expenses":   total_expenses + total_lab_costs,
-        "net_profit":       net_profit,
+        "total_revenue":    float(quantize_money(total_revenue)),
+        "total_received":   float(quantize_money(total_received)),
+        "outstanding":      position["gross_receivables"],
+        "gross_receivables": position["gross_receivables"],
+        "patient_credit_liabilities": position["patient_credit_liabilities"],
+        "net_position":     position["net_position"],
+        "total_expenses":   float(quantize_money(total_expenses + total_lab_costs)),
+        "net_profit":       float(quantize_money(net_profit)),
         "monthly_revenue":  0.0,
-        "today_revenue":    today_revenue,
-        "today_received":   today_received,
-        "today_outstanding": today_outstanding,
-        "today_expenses":   today_expenses + today_lab_costs,
+        "today_revenue":    float(quantize_money(today_revenue)),
+        "today_received":   float(quantize_money(today_received)),
+        "today_outstanding": float(quantize_money(today_outstanding)),
+        "today_expenses":   float(quantize_money(today_expenses + today_lab_costs)),
     }
 
 
@@ -805,13 +865,18 @@ async def get_dashboard_stats(db: AsyncSession, tenant_id: int, doctor_id: int =
     result = await db.execute(patients_stmt)
     total_patients = result.scalar() or 0
 
-    today_start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+    context = await get_tenant_time_context(db, tenant_id)
+    utc_start, utc_end = context.utc_start, context.utc_end
+    local_start, local_end = context.local_start, context.local_end
+    business_date = context.business_date
+    timezone_name = context.timezone_name
 
     # 2. New Patients Today
     new_patients_stmt = select(func.count(models.Patient.id)).where(
         models.Patient.tenant_id == tenant_id,
         models.Patient.is_deleted == False,  # noqa: E712
-        func.date(models.Patient.created_at) == func.date(today_start),
+        models.Patient.created_at >= utc_start,
+        models.Patient.created_at < utc_end,
     )
 
     if doctor_id:
@@ -831,7 +896,8 @@ async def get_dashboard_stats(db: AsyncSession, tenant_id: int, doctor_id: int =
             models.Patient.is_deleted == False,  # noqa: E712
             models.Appointment.is_deleted == False,  # noqa: E712
             models.Appointment.status != "Cancelled",  # FIX: Exclude cancelled
-            func.date(models.Appointment.date_time) == func.date(today_start),
+            models.Appointment.date_time >= local_start,
+            models.Appointment.date_time < local_end,
         )
     )
 
@@ -844,36 +910,89 @@ async def get_dashboard_stats(db: AsyncSession, tenant_id: int, doctor_id: int =
     total_appointments_today = result.scalar() or 0
 
     # 4. Revenue Chart (Last 7 Days)
-    chart_start = today_start - timedelta(days=6)
-    chart_end   = today_start + timedelta(days=1)
+    chart_dates = [business_date - timedelta(days=offset) for offset in range(6, -1, -1)]
+    pay_columns = []
+    refund_columns = []
+    for index, chart_date in enumerate(chart_dates):
+        day_start, day_end = tenant_day_utc_bounds_naive(
+            timezone_name,
+            local_date=chart_date,
+        )
+        pay_columns.append(
+            func.sum(
+                case(
+                    (
+                        and_(
+                            models.Payment.date >= day_start,
+                            models.Payment.date < day_end,
+                        ),
+                        models.Payment.amount,
+                    ),
+                    else_=0,
+                )
+            ).label(f"day_{index}")
+        )
+        refund_columns.append(
+            func.sum(
+                case(
+                    (
+                        and_(
+                            models.PatientAccountAdjustment.date >= day_start,
+                            models.PatientAccountAdjustment.date < day_end,
+                        ),
+                        models.PatientAccountAdjustment.amount,
+                    ),
+                    else_=0,
+                )
+            ).label(f"day_{index}")
+        )
 
     _rev_stmt = (
-        select(
-            cast(models.Payment.date, SADate).label("day"),
-            func.sum(models.Payment.amount).label("total"),
-        )
-        .join(models.Patient)
+        select(*pay_columns)
+        .select_from(models.Payment)
+        .join(models.Patient, models.Payment.patient_id == models.Patient.id)
         .where(
             models.Patient.tenant_id == tenant_id,
-            models.Patient.is_deleted == False,  # noqa: E712
             models.Payment.is_voided.is_(False),
-            models.Payment.date >= chart_start,
-            models.Payment.date < chart_end,
         )
-        .group_by(cast(models.Payment.date, SADate))
     )
     if doctor_id:
         _rev_stmt = _rev_stmt.where(models.Payment.doctor_id == doctor_id)
 
-    _rev_result = await db.execute(_rev_stmt)
-    _rev_by_day = {row.day: float(row.total) for row in _rev_result.fetchall()}
+    _rev_row = (await db.execute(_rev_stmt)).first()
+
+    _refund_stmt = (
+        select(*refund_columns)
+        .select_from(models.PatientAccountAdjustment)
+        .join(
+            models.Patient,
+            models.PatientAccountAdjustment.patient_id == models.Patient.id,
+        )
+        .where(
+            models.Patient.tenant_id == tenant_id,
+            models.PatientAccountAdjustment.tenant_id == tenant_id,
+            active_adjustment_filter(),
+            models.PatientAccountAdjustment.adjustment_type == "refund",
+        )
+    )
+    if doctor_id:
+        _refund_stmt = _refund_stmt.where(
+            models.PatientAccountAdjustment.doctor_id == doctor_id
+        )
+
+    _refund_row = (await db.execute(_refund_stmt)).first()
 
     chart_data = [
         {
-            "name": (today_start - timedelta(days=i)).strftime("%Y-%m-%d"),
-            "revenue": _rev_by_day.get((today_start - timedelta(days=i)).date(), 0.0),
+            "name": chart_date.isoformat(),
+            "revenue": float(
+                quantize_money(
+                    as_decimal(getattr(_rev_row, f"day_{index}", 0))
+                    - as_decimal(getattr(_refund_row, f"day_{index}", 0))
+                )
+            ),
         }
-        for i in range(6, -1, -1)
+        for index, chart_date in enumerate(chart_dates)
     ]
 
     return {

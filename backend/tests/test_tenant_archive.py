@@ -696,16 +696,28 @@ async def test_round5_issue3_restore_remaps_care_observation_reference_columns_r
     archive_data = payload["data"]
     staff_map = {archive_data["staff_references"][0]["id"]: test_user.id}
 
-    # Intercept pg_advisory_xact_lock on non-PostgreSQL testing engines
-    orig_execute = async_db_session.execute
+    # SQLite checks reference remapping only. Track transaction-local restore
+    # context here, while the PG15 suite exercises actual triggers and locks.
+    restore_context = []
+    if async_db_session.bind.dialect.name == "sqlite":
+        orig_execute = async_db_session.execute
 
-    async def mock_execute(stmt, *args, **kwargs):
-        if isinstance(stmt, TextClause) and "pg_advisory_xact_lock" in str(stmt.text):
-            return None
-        return await orig_execute(stmt, *args, **kwargs)
+        async def mock_execute(stmt, *args, **kwargs):
+            if isinstance(stmt, TextClause):
+                if "pg_advisory_xact_lock" in stmt.text:
+                    return None
+                if stmt.text == "SELECT set_config('dentix.number_fence_restore_tenant', :tid, true)":
+                    restore_context.append(args[0]["tid"])
+                    return None
+                if stmt.text == "SELECT set_config('dentix.number_fence_restore_tenant', '', true)":
+                    restore_context.append("")
+                    return None
+            return await orig_execute(stmt, *args, **kwargs)
 
-    monkeypatch.setattr(async_db_session, "execute", mock_execute)
-    monkeypatch.setattr(async_db_session.bind.dialect, "name", "postgresql")
+        monkeypatch.setattr(async_db_session, "execute", mock_execute)
+        monkeypatch.setattr(async_db_session.bind.dialect, "name", "postgresql")
+    else:
+        restore_context = None
 
     # Execute restore import into tenant_id
     stats, id_mapping = await replace_clinic_business_data(
@@ -714,6 +726,9 @@ async def test_round5_issue3_restore_remaps_care_observation_reference_columns_r
         data=archive_data,
         staff_mapping=staff_map,
     )
+
+    if restore_context is not None:
+        assert restore_context == [str(tenant_id), ""]
 
     # Query restored care_observations in tenant_id
     restored_obs_stmt = select(models.CareObservation).where(

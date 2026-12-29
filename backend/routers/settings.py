@@ -449,9 +449,11 @@ async def export_tenant_backup_xlsx(
 
 @router.get("/tenant", response_model=StandardResponse[schemas.Tenant])
 async def get_tenant_settings(
+    response: Response,
     current_user: schemas.User = Depends(require_permission(Permission.SYSTEM_CONFIG)),
 ):
     """Get current tenant settings."""
+    response.headers["Cache-Control"] = "no-store"
     if not current_user.tenant:
         return success_response(data=None)
     return success_response(data=current_user.tenant)

@@ -37,6 +37,8 @@ export default function PatientAccountsPage() {
         allTimeOutstanding,
         search,
         fileNumber,
+        patientId,
+        hasInvalidFileNumber,
         from,
         to,
         outstandingOnly,
@@ -52,9 +54,32 @@ export default function PatientAccountsPage() {
         isCreating,
     } = usePatientAccounts(20);
 
+    const resolveRowClinicFile = (row) => {
+        if (!row) return null;
+        const raw = Object.prototype.hasOwnProperty.call(row, 'clinic_file_number')
+            ? row.clinic_file_number
+            : row.file_number;
+        return raw !== null && raw !== undefined && raw !== '' ? raw : null;
+    };
+
+    const formatFileNumberLabel = (row) => {
+        const resolved = resolveRowClinicFile(row);
+        return resolved !== null ? `#${resolved}` : t('patients.unassigned_file', 'غير مخصص');
+    };
+
     const [selectedPatient, setSelectedPatient] = useState(null);
     const [recordPaymentForPatient, setRecordPaymentForPatient] = useState(null);
     const [isRecordModalOpen, setIsRecordModalOpen] = useState(false);
+
+    const initialPatientForRecordModal = useMemo(() => {
+        if (!recordPaymentForPatient) return null;
+        const hasCanonicalFile = Object.prototype.hasOwnProperty.call(recordPaymentForPatient, 'clinic_file_number');
+        return {
+            id: recordPaymentForPatient.patient_id || recordPaymentForPatient.id,
+            name: recordPaymentForPatient.patient_name || recordPaymentForPatient.name,
+            ...(hasCanonicalFile ? { clinic_file_number: recordPaymentForPatient.clinic_file_number } : {}),
+        };
+    }, [recordPaymentForPatient]);
     const [sortBy, setSortBy] = useState(null);
     const [sortDirection, setSortDirection] = useState('desc');
 
@@ -125,7 +150,9 @@ export default function PatientAccountsPage() {
             outstanding_only: outstandingOnly,
             locale: i18n.language?.startsWith('ar') ? 'ar' : 'en',
         };
+        if (patientId) params.patient_id = patientId;
         if (fileNumber) params.file_number = fileNumber;
+        else if (hasInvalidFileNumber) params.file_number = search;
         else if (search?.trim()) params.search = search.trim();
         if (from) params.start_date = from;
         if (to) params.end_date = to;
@@ -161,7 +188,7 @@ export default function PatientAccountsPage() {
             width: '100px',
             cell: (row) => (
                 <span className="font-mono tabular-nums font-bold text-text-primary">
-                    #{row.file_number || row.patient_id}
+                    {formatFileNumberLabel(row)}
                 </span>
             ),
         },
@@ -257,7 +284,7 @@ export default function PatientAccountsPage() {
                         {row.patient_name}
                     </span>
                     <span className="block font-mono tabular-nums text-xs font-semibold text-text-secondary">
-                        #{row.file_number || row.patient_id}
+                        {formatFileNumberLabel(row)}
                     </span>
                 </button>
                 <div className="text-end shrink-0">
@@ -351,7 +378,7 @@ export default function PatientAccountsPage() {
                         <ExportCsvButton
                             onExport={exportAccounts}
                             filename="finance-patient-accounts.csv"
-                            disabled={isLoading || isError || totalCount === 0}
+                            disabled={isLoading || isError || totalCount === 0 || hasInvalidFileNumber}
                             label={t('finance.reports.export_filtered_csv', 'تصدير النتائج المفلترة')}
                         />
                     )}
@@ -404,12 +431,7 @@ export default function PatientAccountsPage() {
             <RecordPaymentModal
                 isOpen={isRecordModalOpen}
                 initialPatientId={recordPaymentForPatient?.patient_id || recordPaymentForPatient?.id || ''}
-                initialPatient={recordPaymentForPatient ? {
-                    id: recordPaymentForPatient.patient_id || recordPaymentForPatient.id,
-                    name: recordPaymentForPatient.patient_name || recordPaymentForPatient.name,
-                    clinic_file_number: recordPaymentForPatient.clinic_file_number ?? recordPaymentForPatient.file_number ?? null,
-                    file_number: recordPaymentForPatient.clinic_file_number ?? recordPaymentForPatient.file_number ?? null,
-                } : null}
+                initialPatient={initialPatientForRecordModal}
                 remainingBalance={recordPaymentForPatient?.all_time_outstanding ?? null}
                 onClose={() => {
                     setIsRecordModalOpen(false);

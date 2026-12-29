@@ -3,9 +3,17 @@ import { Search, User, X } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useSearchPatients } from '@/hooks/usePatients';
+import { normalizeSearchDigits } from '@/api/patients';
 import { useTenantStore } from '@/store/tenant.store';
 import ClinicDateTime from '@/shared/ui/ClinicDateTime';
 import DentixBottomSheet from '@/shared/ui/DentixBottomSheet';
+
+function isSearchableQuery(rawQuery) {
+    const normalized = normalizeSearchDigits(String(rawQuery || '').trim());
+    const digitsOnly = normalized.replace(/^#/, '');
+    if (digitsOnly.length >= 1 && /^\d+$/.test(digitsOnly)) return true;
+    return normalized.length >= 2;
+}
 
 export default function GlobalSearch() {
     const { t } = useTranslation();
@@ -23,6 +31,7 @@ export default function GlobalSearch() {
 
     const search = useSearchPatients(debouncedQuery);
     const results = search.data || [];
+    const debouncedSearchable = isSearchableQuery(debouncedQuery);
 
     useEffect(() => {
         const handleClickOutside = (event) => {
@@ -33,8 +42,8 @@ export default function GlobalSearch() {
     }, []);
 
     useEffect(() => {
-        setIsOpen(debouncedQuery.length >= 2);
-    }, [debouncedQuery]);
+        setIsOpen(debouncedSearchable);
+    }, [debouncedSearchable]);
 
     const clear = () => {
         setQuery('');
@@ -59,7 +68,7 @@ export default function GlobalSearch() {
                 className="min-h-11 min-w-0 flex-1 border-0 bg-transparent py-3 text-start text-sm font-bold text-inherit outline-none focus-visible:ring-0"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                onFocus={() => debouncedQuery.length >= 2 && setIsOpen(true)}
+                onFocus={() => debouncedSearchable && setIsOpen(true)}
                 dir="auto"
                 autoFocus={autoFocus}
                 autoComplete="off"
@@ -78,7 +87,7 @@ export default function GlobalSearch() {
     );
 
     const renderResults = ({ mobile = false } = {}) => {
-        if (debouncedQuery.length < 2) {
+        if (!debouncedSearchable) {
             return mobile ? (
                 <div className="px-2 py-8 text-center text-sm font-medium text-text-secondary">
                     {t('common.search_min_chars', 'Type at least 2 characters to search')}
@@ -107,7 +116,14 @@ export default function GlobalSearch() {
                         <div className="min-w-0 flex-1">
                             <p className="truncate text-sm font-bold text-slate-800 dark:text-white" dir="auto">{patient.name}</p>
                             <div className="mt-1 flex flex-wrap gap-x-2 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
-                                <span dir="ltr">#{patient.file_number || patient.id}</span>
+                                <span dir="ltr">{(() => {
+                                    const rawFile = Object.prototype.hasOwnProperty.call(patient, 'clinic_file_number')
+                                        ? patient.clinic_file_number
+                                        : patient.file_number;
+                                    return rawFile !== null && rawFile !== undefined && rawFile !== ''
+                                        ? `#${rawFile}`
+                                        : t('patients.unassigned_file', 'Unassigned');
+                                })()}</span>
                                 {patient.age ? <span>{patient.age} {t('patients.years_short', 'y')}</span> : null}
                                 {patient.phone ? <span dir="ltr">{patient.phone}</span> : null}
                             </div>

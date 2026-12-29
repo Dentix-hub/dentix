@@ -5,17 +5,18 @@ import hashlib
 import hmac
 from datetime import datetime, timezone
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from backend import models
 from backend.services.tenant_archive import ArchiveError, decode_archive
 from backend.services.tenant_archive_adapters import adapt_archive_version
 from backend.services.tenant_archive_legacy import missing_legacy_sections
-from backend.services.tenant_archive_import import replace_clinic_business_data
+from backend.services.tenant_archive_import import GATE_NAMESPACE, replace_clinic_business_data
 from backend.services.tenant_archive_registry import (
     archive_counts_match,
     validate_archive_compatibility,
 )
+from backend.services.tenant_restore_preview import restore_number_starts_from_request_key
 
 
 async def known_global_references(db):
@@ -62,6 +63,9 @@ async def _execute_confirmed_restore(
         expires = expires.replace(tzinfo=timezone.utc)
     if expires <= datetime.now(timezone.utc):
         raise ArchiveError('انتهت صلاحية عملية الاستعادة')
+    explicit_file_floor, explicit_receipt_floor = restore_number_starts_from_request_key(
+        operation.request_key, operation_id=operation.id
+    )
     if len(operation.encrypted_payload) > ((max_bytes + 2) // 3) * 4:
         raise ArchiveError('حجم النسخة الاحتياطية أكبر من الحد المسموح')
     try:
@@ -80,6 +84,13 @@ async def _execute_confirmed_restore(
     )
     if not archive_counts_match(header.get('counts'), data, missing_sections=missing):
         raise ArchiveError('أعداد سجلات النسخة الاحتياطية غير متطابقة')
+    # Level-0 exclusive restore gate BEFORE assistant context detach so restore
+    # and AI/financial callers strictly agree on GATE_NAMESPACE -> entity order.
+    if tx_db.bind.dialect.name == 'postgresql':
+        await tx_db.execute(
+            text('SELECT pg_advisory_xact_lock(:namespace, :tenant)'),
+            {'namespace': GATE_NAMESPACE, 'tenant': tenant_id},
+        )
     # T037: clinic-archive barrier. Assistant state is excluded from the
     # payload, but live nullable references to archived patients/care
     # sessions must be detached before business rows are replaced. This is
@@ -97,6 +108,8 @@ async def _execute_confirmed_restore(
         missing_sections=missing,
         clinic_settings=payload.get('clinic_settings'),
         archived_counter_floors=payload.get('counter_floors'),
+        explicit_file_floor=explicit_file_floor,
+        explicit_receipt_floor=explicit_receipt_floor,
     )
     operation.status = 'completed'
     operation.encrypted_payload = None

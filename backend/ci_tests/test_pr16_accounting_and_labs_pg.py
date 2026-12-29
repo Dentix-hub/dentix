@@ -86,9 +86,9 @@ def _seed_base(url: str, tenant_id: int = 96001) -> None:
             cur.execute(
                 """
                 INSERT INTO laboratories (id, tenant_id, name, is_active, created_at)
-                VALUES (96201, %s, 'PR16 Lab', TRUE, %s)
+                VALUES (96201, %s, 'PR16 Lab', TRUE, %s), (96202, %s, 'T050 Lab', TRUE, %s)
                 """,
-                (tenant_id, now),
+                (tenant_id, now, tenant_id, now),
             )
             # Ensure sequences don't collide on ORM inserts.
             cur.execute("SELECT setval(pg_get_serial_sequence('treatments', 'id'), 97000, true)")
@@ -113,8 +113,9 @@ def test_pr16_positions_transfers_labs_and_contribution_pg(monkeypatch) -> None:
             maker = async_sessionmaker(engine, class_=_OwnerAsyncSession, expire_on_commit=False)
             try:
                 async with maker() as db:
-                    now = datetime.now(timezone.utc).replace(tzinfo=None)
-                    today_str = now.date().isoformat()
+                    # 23:30 UTC is already the following business day in Cairo.
+                    now = datetime(2026, 3, 5, 23, 30)
+                    today_str = "2026-03-06"
                     user = await db.get(models.User, 96010)
 
                     # ---- T-048: patient positions 1000, -400, 600 ----
@@ -281,6 +282,28 @@ def test_pr16_positions_transfers_labs_and_contribution_pg(monkeypatch) -> None:
                     await db.refresh(linked_order)
                     assert linked_order.treatment_id is None
                     assert linked_order.status != "cancelled"
+
+                    # T-050 exact amounts, isolated from the offset scenario above.
+                    paid = await lab_svc.create_lab_order(
+                        schemas.LabOrderCreate(
+                            patient_id=96101, laboratory_id=96202, work_type="Crown",
+                            cost=Decimal("2000.00"), price_to_patient=Decimal("0.00"),
+                            paid_now=Decimal("800.00"),
+                        ),
+                        doctor_id=96010,
+                    )
+                    before = await lab_svc.get_lab_payable_and_credit(laboratory_id=96202)
+                    assert before["net_payable"] == Decimal("1200.00")
+                    with pytest.raises(LabCancellationSettlementRequiredError):
+                        await lab_svc.cancel_lab_order(paid.id)
+                    assert await lab_svc.get_lab_payable_and_credit(laboratory_id=96202) == before
+                    await lab_svc.cancel_lab_order(
+                        paid.id, settlement_decision="supplier_credit", reason="Remake"
+                    )
+                    after = await lab_svc.get_lab_payable_and_credit(laboratory_id=96202)
+                    assert after["supplier_credit"] == Decimal("800.00")
+                    assert after["total_paid"] == Decimal("800.00")
+                    assert after["net_payable"] == Decimal("-800.00")
             finally:
                 await engine.dispose()
 

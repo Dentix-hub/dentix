@@ -1,6 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
-    getAppointments,
+    fetchAppointmentsRangeAll,
     createAppointment,
     updateAppointmentStatus,
     updateAppointment,
@@ -12,17 +12,27 @@ import {
 import { queryKeys } from '@/lib/queryClient';
 import { useTenantFeatures } from '@/hooks/usePatientDetails';
 
+const fetchAllAppointments = () => fetchAppointmentsRangeAll({ limit: 100 });
+
 /**
  * Hook for fetching appointments with caching
  */
 export function useAppointments(options = {}) {
+    const queryClient = useQueryClient();
     return useQuery({
         queryKey: queryKeys.appointments,
-        queryFn: async () => {
-            const res = await getAppointments();
-            return res.data;
-        },
+        queryFn: fetchAllAppointments,
         staleTime: 30 * 1000, // 30 seconds
+        retry: (failureCount, error) => {
+            if (error?.code === 'APPOINTMENTS_RANGE_INCOMPLETE' && (error.failedPage ?? 1) > 1) {
+                return false;
+            }
+            const defaultRetry = queryClient.getDefaultOptions().queries?.retry;
+            if (defaultRetry === false) return false;
+            if (typeof defaultRetry === 'function') return defaultRetry(failureCount, error);
+            const maxRetries = typeof defaultRetry === 'number' ? defaultRetry : 3;
+            return failureCount < maxRetries;
+        },
         ...options
     });
 }
@@ -130,10 +140,7 @@ export function usePrefetchAppointments() {
     return () => {
         queryClient.prefetchQuery({
             queryKey: queryKeys.appointments,
-            queryFn: async () => {
-                const res = await getAppointments();
-                return res.data;
-            },
+            queryFn: fetchAllAppointments,
             staleTime: 30 * 1000,
         });
     };

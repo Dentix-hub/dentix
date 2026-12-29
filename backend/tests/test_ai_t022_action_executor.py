@@ -37,6 +37,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.orm import Session, sessionmaker
 
 from backend import models, schemas
+from backend.testing.ai_confirmation import confirmation_headers
 from backend.ai.agent.core import AIAgent
 from backend.ai.agent.state_manager import state_manager
 from backend.core.tenancy import get_current_tenant_id
@@ -407,6 +408,8 @@ def _t022_env(monkeypatch, tmp_path, pg_t022_env):
                 "RESTART IDENTITY CASCADE"
             )
         )
+        conn.execute(text("DELETE FROM doctor_commission_postings"))
+        conn.execute(text("DELETE FROM payment_allocations"))
         conn.execute(text("DELETE FROM payments"))
         conn.execute(text("DELETE FROM treatments"))
         conn.execute(text("DELETE FROM appointments"))
@@ -491,6 +494,7 @@ async def _http_client_for_user(
         app.dependency_overrides[get_action_writer_registry] = lambda: writer_registry
     try:
         async with AsyncClient(
+            event_hooks={"request": [confirmation_headers(factory, user.tenant_id)]},
             transport=ASGITransport(app=app),
             base_url="http://testserver",
             headers={"Authorization": "Bearer synthetic-test-token"},

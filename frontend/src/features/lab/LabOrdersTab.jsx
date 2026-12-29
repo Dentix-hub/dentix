@@ -5,6 +5,8 @@ import { FlaskConical, AlertCircle, Plus, Edit2, Trash2, Banknote } from 'lucide
 import { getPatientLabOrders, getLaboratories, createLabOrder, updateLabOrder, deleteLabOrder, createLabPayment, getPatientTreatments } from '@/api';
 import { useTranslation } from 'react-i18next';
 import { Button, ConfirmDialog, Modal, toast } from '@/shared/ui';
+import FencedOperationNotice from '@/shared/ui/FencedOperationNotice';
+import { useFencedOperations } from '@/pwa/useFencedOperations';
 import { formatApiError } from '@/utils/formatApiError';
 import { queryKeys } from '@/lib/queryClient';
 import { financeKeys } from '@/features/finance/queryKeys';
@@ -105,6 +107,13 @@ const LabOrdersTab = ({ patientId, treatments = null, readOnly = false, canPayLa
     const [paymentForm, setPaymentForm] = useState(INITIAL_PAYMENT_FORM);
     const [paymentModalError, setPaymentModalError] = useState('');
     const [isSubmittingPayment, setIsSubmittingPayment] = useState(false);
+    const [fencedConfirmed, setFencedConfirmed] = useState(false);
+
+    const payingTargetId = payingOrder ? `${payingOrder.laboratory_id}:${payingOrder.id}` : '__none__';
+    const labPaymentFencedOps = useFencedOperations({
+        operation: 'lab_payment.create',
+        targetId: payingTargetId,
+    });
 
     const patchLabOrdersCache = useCallback((updater) => {
         if (!queryClient || !patientId) return false;
@@ -144,6 +153,7 @@ const LabOrdersTab = ({ patientId, treatments = null, readOnly = false, canPayLa
             notes: '',
         });
         setPaymentModalError('');
+        setFencedConfirmed(false);
     };
 
     const handleSubmitLabPayment = async (e) => {
@@ -164,15 +174,24 @@ const LabOrdersTab = ({ patientId, treatments = null, readOnly = false, canPayLa
             toast.error(msg);
             return;
         }
+        if (labPaymentFencedOps.length > 0 && !fencedConfirmed) {
+            return;
+        }
         setIsSubmittingPayment(true);
         setPaymentModalError('');
         try {
-            await createLabPayment(payingOrder.laboratory_id, {
+            const payload = {
                 lab_order_id: payingOrder.id,
                 amount: amt,
                 method: paymentForm.method,
                 notes: paymentForm.notes.trim() || undefined,
-            });
+            };
+            if (labPaymentFencedOps.length > 0 && fencedConfirmed) {
+                await createLabPayment(payingOrder.laboratory_id, payload, { confirmNewAfterFenced: true });
+            } else {
+                await createLabPayment(payingOrder.laboratory_id, payload);
+            }
+            setFencedConfirmed(false);
             const targetId = payingOrder.id;
             const costVal = roundMoney(payingOrder.cost);
             const nextPaid = roundMoney((Number(payingOrder.paid_amount) || 0) + amt);
@@ -943,6 +962,13 @@ const LabOrdersTab = ({ patientId, treatments = null, readOnly = false, canPayLa
                                 />
                             </div>
 
+                            <FencedOperationNotice
+                                fencedOperations={labPaymentFencedOps}
+                                confirmed={fencedConfirmed}
+                                onConfirmChange={setFencedConfirmed}
+                                disabled={isSubmittingPayment}
+                            />
+
                             <div className="flex gap-2.5 pt-2">
                                 <Button
                                     type="button"
@@ -951,6 +977,7 @@ const LabOrdersTab = ({ patientId, treatments = null, readOnly = false, canPayLa
                                     onClick={() => {
                                         setPayingOrder(null);
                                         setPaymentModalError('');
+                                        setFencedConfirmed(false);
                                     }}
                                     className="flex-1"
                                 >
@@ -960,6 +987,7 @@ const LabOrdersTab = ({ patientId, treatments = null, readOnly = false, canPayLa
                                     type="submit"
                                     variant="primary"
                                     isLoading={isSubmittingPayment}
+                                    disabled={labPaymentFencedOps.length > 0 && !fencedConfirmed}
                                     className="flex-1"
                                 >
                                     {isSubmittingPayment

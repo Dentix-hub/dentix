@@ -81,6 +81,71 @@ def test_invoice_totals_use_net_after_discount(
     assert totals["remaining_total"] == pytest.approx(500.0)
 
 
+def test_invoice_exposes_actual_optional_clinic_file_number_without_id_fallback(
+    client, admin_headers, db_session, test_tenant, test_user
+):
+    other_patient = models.Patient(
+        name="Other Invoice Patient",
+        phone="01000011123",
+        age=35,
+        medical_history="",
+        notes="",
+        tenant_id=test_tenant.id,
+        assigned_doctor_id=test_user.id,
+        clinic_file_number=7101,
+    )
+    unassigned_patient = models.Patient(
+        name="Unassigned Invoice Patient",
+        phone="01000011124",
+        age=35,
+        medical_history="",
+        notes="",
+        tenant_id=test_tenant.id,
+        assigned_doctor_id=test_user.id,
+        clinic_file_number=None,
+    )
+    db_session.add_all([other_patient, unassigned_patient])
+    db_session.commit()
+    db_session.refresh(other_patient)
+    db_session.refresh(unassigned_patient)
+
+    collision_file = other_patient.id
+    collision_patient = models.Patient(
+        name="Collision Invoice Patient",
+        phone="01000011125",
+        age=35,
+        medical_history="",
+        notes="",
+        tenant_id=test_tenant.id,
+        assigned_doctor_id=test_user.id,
+        clinic_file_number=collision_file,
+    )
+    db_session.add(collision_patient)
+    db_session.commit()
+    db_session.refresh(collision_patient)
+    assert collision_file != collision_patient.id
+
+    unassigned_response = client.get(
+        f"/api/v1/patients/{unassigned_patient.id}/invoice", headers=admin_headers
+    )
+    assert unassigned_response.status_code == 200
+    unassigned_data = unassigned_response.json()["data"]
+    assert "clinic_file_number" in unassigned_data
+    assert unassigned_data["clinic_file_number"] is None
+    assert unassigned_data["patient_id"] == unassigned_patient.id
+    assert unassigned_data["invoice_number"] == f"INV-{unassigned_patient.id}"
+
+    collision_response = client.get(
+        f"/api/v1/patients/{collision_patient.id}/invoice", headers=admin_headers
+    )
+    assert collision_response.status_code == 200
+    collision_data = collision_response.json()["data"]
+    assert collision_data["clinic_file_number"] == collision_file
+    assert collision_data["clinic_file_number"] != collision_patient.id
+    assert collision_data["patient_id"] == collision_patient.id
+    assert collision_data["invoice_number"] == f"INV-{collision_file}"
+
+
 def test_invoice_number_is_stable_and_clinic_identity_from_tenant(
     client, admin_headers, db_session, test_tenant, invoice_patient
 ):

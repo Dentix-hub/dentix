@@ -11,6 +11,10 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend import database, models
+from backend.core.client_contract import (
+    CLIENT_CONTRACT_VERSION_HEADER,
+    parse_restore_epoch_header,
+)
 from backend.core.permissions import Permission, require_permission
 from backend.core.response import StandardResponse, success_response
 from backend.core.tenancy import get_current_tenant_id
@@ -124,7 +128,20 @@ async def confirm_assistant_action_draft(
     writer_registry: ActionWriterRegistry = Depends(get_action_writer_registry),
 ):
     """Verify server-bound confirmation challenge, version, and authority (T021/T022)."""
-    header_idem = request.headers.get("X-Idempotency-Key") or request.headers.get("Idempotency-Key")
+    raw_x_idem = request.headers.get("X-Idempotency-Key")
+    raw_idem = request.headers.get("Idempotency-Key")
+    if (
+        raw_x_idem is not None
+        and raw_idem is not None
+        and raw_x_idem.strip() != raw_idem.strip()
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="Conflicting idempotency key headers.",
+        )
+    header_idem = raw_idem if raw_idem is not None else raw_x_idem
+    client_contract_version = request.headers.get(CLIENT_CONTRACT_VERSION_HEADER)
+    expected_restore_epoch = parse_restore_epoch_header(request)
     trace_id = getattr(request.state, "trace_id", None)
     service = AssistantActionsService(
         db, current_user, tenant_id=tenant_id, writer_registry=writer_registry
@@ -134,6 +151,9 @@ async def confirm_assistant_action_draft(
         payload,
         header_idempotency_key=header_idem,
         trace_id=trace_id,
+        expected_restore_epoch=expected_restore_epoch,
+        client_contract_version=client_contract_version,
+        enforce_http_v2_contract=True,
     )
     if result.execution_status == "uncertain":
         return JSONResponse(

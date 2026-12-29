@@ -3,12 +3,19 @@
 from __future__ import annotations
 
 from datetime import date, datetime, time, timedelta, timezone
+from decimal import Decimal
 from typing import Any, Dict
 
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend import models
+from backend.core.money import as_decimal, quantize_money
+from backend.services.accounting_service import build_period_active_payment_predicate
+from backend.services.patient_account_adjustment_service import (
+    active_adjustment_filter,
+    query_adjustment_summary_totals,
+)
 from backend.services.tenant_time_service import get_tenant_time_context
 from backend.utils.tenant_time import resolve_timezone, tenant_day_utc_bounds_naive
 
@@ -155,22 +162,48 @@ class AnalyticsService:
             group_monthly = False
 
         _, utc_start, utc_end, _, _ = await self._date_bounds(start_day, today)
+        active_payment_predicate = await build_period_active_payment_predicate(
+            self.db,
+            self.tenant_id,
+            timezone_name=context.timezone_name,
+            local_start=start_day,
+            local_end=today,
+        )
         payment_rows = (
             await self.db.execute(
                 select(models.Payment.date, models.Payment.amount)
                 .join(models.Patient, models.Payment.patient_id == models.Patient.id)
                 .where(
                     models.Patient.tenant_id == self.tenant_id,
-                    models.Patient.is_deleted == False,  # noqa: E712
-                    models.Payment.is_voided.is_(False),
+                    active_payment_predicate,
                     models.Payment.date >= utc_start,
                     models.Payment.date < utc_end,
                 )
             )
         ).all()
+        refund_rows = (
+            await self.db.execute(
+                select(
+                    models.PatientAccountAdjustment.date,
+                    models.PatientAccountAdjustment.amount,
+                )
+                .join(
+                    models.Patient,
+                    models.PatientAccountAdjustment.patient_id == models.Patient.id,
+                )
+                .where(
+                    models.Patient.tenant_id == self.tenant_id,
+                    models.PatientAccountAdjustment.tenant_id == self.tenant_id,
+                    active_adjustment_filter(),
+                    models.PatientAccountAdjustment.adjustment_type == "refund",
+                    models.PatientAccountAdjustment.date >= utc_start,
+                    models.PatientAccountAdjustment.date < utc_end,
+                )
+            )
+        ).all()
 
         tenant_tz = resolve_timezone(context.timezone_name)
-        buckets: dict[str, float] = {}
+        buckets: dict[str, Decimal] = {}
         for timestamp, amount in payment_rows:
             if timestamp is None:
                 continue
@@ -181,12 +214,24 @@ class AnalyticsService:
             )
             local_day = aware_utc.astimezone(tenant_tz).date()
             key = local_day.strftime("%Y-%m") if group_monthly else local_day.isoformat()
-            buckets[key] = buckets.get(key, 0.0) + float(amount or 0.0)
+            buckets[key] = buckets.get(key, Decimal("0.00")) + as_decimal(amount)
+
+        for timestamp, amount in refund_rows:
+            if timestamp is None:
+                continue
+            aware_utc = (
+                timestamp.replace(tzinfo=timezone.utc)
+                if timestamp.tzinfo is None
+                else timestamp.astimezone(timezone.utc)
+            )
+            local_day = aware_utc.astimezone(tenant_tz).date()
+            key = local_day.strftime("%Y-%m") if group_monthly else local_day.isoformat()
+            buckets[key] = buckets.get(key, Decimal("0.00")) - as_decimal(amount)
 
         return {
             "period": period,
             "trend": [
-                {"date": key, "revenue": round(buckets[key], 2)}
+                {"date": key, "revenue": float(quantize_money(buckets[key]))}
                 for key in sorted(buckets)
             ],
         }
@@ -194,11 +239,12 @@ class AnalyticsService:
     async def get_dashboard_summary(self, period: str, include_revenue: bool = True) -> Dict[str, Any]:
         """Return tenant-local high-level AI dashboard stats."""
         start_day, end_day = await self._period_dates(period)
-        if start_day is None or end_day is None:
+        is_bounded = start_day is not None and end_day is not None
+        if not is_bounded:
             context = await get_tenant_time_context(self.db, self.tenant_id)
             end_day = context.business_date
             start_day = date(1970, 1, 1)
-        _, utc_start, utc_end, local_start, local_end = await self._date_bounds(
+        context, utc_start, utc_end, local_start, local_end = await self._date_bounds(
             start_day,
             end_day,
         )
@@ -237,18 +283,38 @@ class AnalyticsService:
         }
 
         if include_revenue:
-            period_revenue = await self.db.scalar(
+            active_payment_predicate = (
+                await build_period_active_payment_predicate(
+                    self.db,
+                    self.tenant_id,
+                    timezone_name=context.timezone_name,
+                    local_start=start_day,
+                    local_end=end_day,
+                )
+                if is_bounded
+                else models.Payment.is_voided.is_(False)
+            )
+            period_payments = await self.db.scalar(
                 select(func.sum(models.Payment.amount))
                 .join(models.Patient, models.Payment.patient_id == models.Patient.id)
                 .where(
                     models.Patient.tenant_id == self.tenant_id,
-                    models.Patient.is_deleted == False,  # noqa: E712
-                    models.Payment.is_voided.is_(False),
+                    active_payment_predicate,
                     models.Payment.date >= utc_start,
                     models.Payment.date < utc_end,
                 )
             ) or 0
-            summary["period_revenue"] = float(period_revenue)
+            adj = await query_adjustment_summary_totals(
+                self.db,
+                self.tenant_id,
+                start=utc_start,
+                end=utc_end,
+                end_exclusive=True,
+                include_archived_patients=True,
+            )
+            summary["period_revenue"] = float(
+                quantize_money(as_decimal(period_payments) + adj["external_cash_delta"])
+            )
 
         return summary
 
@@ -359,16 +425,33 @@ class AnalyticsService:
                 end_day,
             )
             if metric == "revenue":
+                active_payment_predicate = await build_period_active_payment_predicate(
+                    self.db,
+                    self.tenant_id,
+                    timezone_name=context.timezone_name,
+                    local_start=start_day,
+                    local_end=end_day,
+                )
                 stmt = (
                     select(func.sum(models.Payment.amount))
                     .join(models.Patient, models.Payment.patient_id == models.Patient.id)
                     .where(
                         models.Patient.tenant_id == self.tenant_id,
-                        models.Patient.is_deleted == False,  # noqa: E712
+                        active_payment_predicate,
                         models.Payment.date >= utc_start,
                         models.Payment.date < utc_end,
                     )
                 )
+                raw_payments = await self.db.scalar(stmt) or 0
+                adj = await query_adjustment_summary_totals(
+                    self.db,
+                    self.tenant_id,
+                    start=utc_start,
+                    end=utc_end,
+                    end_exclusive=True,
+                    include_archived_patients=True,
+                )
+                return quantize_money(as_decimal(raw_payments) + adj["external_cash_delta"])
             elif metric == "patients":
                 stmt = select(func.count(models.Patient.id)).where(
                     models.Patient.tenant_id == self.tenant_id,
@@ -390,8 +473,8 @@ class AnalyticsService:
                 )
             return await self.db.scalar(stmt) or 0
 
-        value1 = await calculate_metric(start1, end1)
-        value2 = await calculate_metric(start2, end2)
+        value1 = float(await calculate_metric(start1, end1))
+        value2 = float(await calculate_metric(start2, end2))
         if value2 > 0:
             change_pct = ((value1 - value2) / value2) * 100
         elif value1 > 0:
@@ -401,7 +484,7 @@ class AnalyticsService:
 
         return {
             "metric": metric,
-            "period1": {"name": period1, "value": float(value1)},
-            "period2": {"name": period2, "value": float(value2)},
+            "period1": {"name": period1, "value": value1},
+            "period2": {"name": period2, "value": value2},
             "change_percent": change_pct,
         }

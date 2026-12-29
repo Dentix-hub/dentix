@@ -3,6 +3,10 @@ import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { ArrowLeftRight, Percent, RotateCcw } from 'lucide-react';
 import { Button, DateTimePicker, Input, Modal, PatientSelect, toast } from '@/shared/ui';
+import FencedOperationNotice from '@/shared/ui/FencedOperationNotice';
+import { useFencedOperations } from '@/pwa/useFencedOperations';
+import { attachFinancialOpOptions } from '@/api/billing';
+import { resolveExpectedClinicFileNumber } from '@/utils/patientIdentity';
 import { getDoctors } from '@/api';
 import { usePatients } from '@/hooks/usePatients';
 import {
@@ -16,6 +20,7 @@ export default function PatientAccountAdjustmentModal({
     isOpen,
     mode,
     patientId,
+    patient = undefined,
     summary,
     onClose,
 }) {
@@ -23,11 +28,26 @@ export default function PatientAccountAdjustmentModal({
     const [amount, setAmount] = useState('');
     const [doctorId, setDoctorId] = useState('');
     const [destinationPatientId, setDestinationPatientId] = useState('');
+    const [destinationPatient, setDestinationPatient] = useState(null);
     const [destinationExpectedFile, setDestinationExpectedFile] = useState(undefined);
     const [isDestResolving, setIsDestResolving] = useState(false);
     const [destinationDoctorId, setDestinationDoctorId] = useState('');
     const [date, setDate] = useState('');
     const [notes, setNotes] = useState('');
+    const [fencedConfirmed, setFencedConfirmed] = useState(false);
+
+    const activeOperation = mode === 'general_discount'
+        ? 'adjustment.discount'
+        : mode === 'refund'
+            ? 'adjustment.refund'
+            : 'adjustment.transfer';
+    const activeTargetId = mode === 'transfer'
+        ? `${patientId ?? ''}:${destinationPatientId ?? ''}`
+        : (patientId ?? '__none__');
+    const fencedOps = useFencedOperations({
+        operation: activeOperation,
+        targetId: activeTargetId,
+    });
 
     const discountMutation = useCreatePatientGeneralDiscount();
     const refundMutation = useCreatePatientRefund();
@@ -64,10 +84,17 @@ export default function PatientAccountAdjustmentModal({
             summary?.suggested_doctor_id ? String(summary.suggested_doctor_id) : '',
         );
         setDestinationPatientId('');
+        setDestinationPatient(null);
+        setDestinationExpectedFile(undefined);
         setDestinationDoctorId('');
         setDate('');
         setNotes('');
+        setFencedConfirmed(false);
     }, [isOpen, mode, patientId, summary?.suggested_doctor_id]);
+
+    useEffect(() => {
+        setFencedConfirmed(false);
+    }, [destinationPatientId]);
 
     const maxAmount = useMemo(() => {
         if (!summary) return null;
@@ -128,24 +155,52 @@ export default function PatientAccountAdjustmentModal({
 
         const parsedDate = date ? String(date) : undefined;
         const trimmedNotes = notes.trim() || undefined;
+        const sourceExpectedFile = resolveExpectedClinicFileNumber(patient);
+        const identityEnforced = patient !== undefined;
+
+        if (identityEnforced && sourceExpectedFile === undefined) {
+            toast.error(
+                t(
+                    'patientDetails.billing.adjustments.errors.identity_unloaded',
+                    'Unable to verify the patient clinic file number — please reload or re-select the patient',
+                ),
+            );
+            return;
+        }
+        if (fencedOps.length > 0 && !fencedConfirmed) {
+            return;
+        }
+        const opOptions = fencedOps.length > 0 && fencedConfirmed
+            ? { confirmNewAfterFenced: true }
+            : null;
 
         try {
             if (mode === 'general_discount') {
-                await discountMutation.mutateAsync({
+                const payload = {
                     patient_id: Number(patientId),
+                    ...(sourceExpectedFile !== undefined
+                        ? { expected_clinic_file_number: sourceExpectedFile }
+                        : {}),
                     amount: parsedAmount,
                     doctor_id: doctorId ? Number(doctorId) : null,
                     date: parsedDate,
                     notes: trimmedNotes,
-                });
+                };
+                if (opOptions) attachFinancialOpOptions(payload, opOptions);
+                await discountMutation.mutateAsync(payload);
             } else if (mode === 'refund') {
-                await refundMutation.mutateAsync({
+                const payload = {
                     patient_id: Number(patientId),
+                    ...(sourceExpectedFile !== undefined
+                        ? { expected_clinic_file_number: sourceExpectedFile }
+                        : {}),
                     amount: parsedAmount,
                     doctor_id: doctorId ? Number(doctorId) : null,
                     date: parsedDate,
                     notes: trimmedNotes,
-                });
+                };
+                if (opOptions) attachFinancialOpOptions(payload, opOptions);
+                await refundMutation.mutateAsync(payload);
             } else if (mode === 'transfer') {
                 const destId = Number(destinationPatientId);
                 if (!destId) {
@@ -166,11 +221,29 @@ export default function PatientAccountAdjustmentModal({
                     );
                     return;
                 }
-                await transferMutation.mutateAsync({
+                const matchedDest = destinationPatient
+                    || destinationOptions.find((p) => Number(p.id) === destId)
+                    || null;
+                const resolvedDestExpectedFile = destinationExpectedFile !== undefined
+                    ? destinationExpectedFile
+                    : resolveExpectedClinicFileNumber(matchedDest);
+                if (identityEnforced && resolvedDestExpectedFile === undefined) {
+                    toast.error(
+                        t(
+                            'patientDetails.billing.adjustments.errors.identity_unloaded',
+                            'Unable to verify the patient clinic file number — please reload or re-select the patient',
+                        ),
+                    );
+                    return;
+                }
+                const payload = {
                     source_patient_id: Number(patientId),
+                    ...(sourceExpectedFile !== undefined
+                        ? { source_expected_clinic_file_number: sourceExpectedFile }
+                        : {}),
                     destination_patient_id: destId,
-                    ...(destinationExpectedFile !== undefined
-                        ? { destination_expected_clinic_file_number: destinationExpectedFile }
+                    ...(resolvedDestExpectedFile !== undefined
+                        ? { destination_expected_clinic_file_number: resolvedDestExpectedFile }
                         : {}),
                     amount: parsedAmount,
                     source_doctor_id: doctorId ? Number(doctorId) : null,
@@ -179,7 +252,9 @@ export default function PatientAccountAdjustmentModal({
                         : null,
                     date: parsedDate,
                     notes: trimmedNotes,
-                });
+                };
+                if (opOptions) attachFinancialOpOptions(payload, opOptions);
+                await transferMutation.mutateAsync(payload);
             }
 
             toast.success(
@@ -210,6 +285,12 @@ export default function PatientAccountAdjustmentModal({
             size="md"
         >
             <form onSubmit={handleSubmit} className="space-y-4">
+                <FencedOperationNotice
+                    fencedOperations={fencedOps}
+                    confirmed={fencedConfirmed}
+                    onConfirmChange={setFencedConfirmed}
+                    disabled={isSubmitting}
+                />
                 <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-700 dark:bg-slate-800/60">
                     <div className="flex items-center gap-2 text-xs font-bold text-slate-600 dark:text-slate-300">
                         <IconComponent className="h-4 w-4 text-primary" />
@@ -237,6 +318,7 @@ export default function PatientAccountAdjustmentModal({
                         value={destinationPatientId}
                         onChange={(e) => {
                             setDestinationPatientId(e?.target?.value || '');
+                            setDestinationPatient(e?.target?.patient || null);
                             setDestinationExpectedFile(e?.target?.expected_clinic_file_number);
                         }}
                         onLoadingChange={setIsDestResolving}
@@ -350,7 +432,7 @@ export default function PatientAccountAdjustmentModal({
                     <Button type="button" variant="secondary" onClick={onClose}>
                         {t('common.cancel', 'Cancel')}
                     </Button>
-                    <Button type="submit" disabled={isSubmitting || (mode === 'transfer' && (!destinationPatientId || isDestResolving))}>
+                    <Button type="submit" disabled={isSubmitting || (mode === 'transfer' && (!destinationPatientId || isDestResolving)) || (fencedOps.length > 0 && !fencedConfirmed)}>
                         {isSubmitting
                             ? t('common.saving', 'Saving...')
                             : t('common.save', 'Save')}

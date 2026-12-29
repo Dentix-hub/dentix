@@ -102,7 +102,9 @@ export default function DoctorCompensationPage() {
             cell: (row) => (
                 <div className="space-y-0.5 text-xs tabular-nums">
                     <span className="font-semibold text-primary block">
-                        {row.commission_percent}% {t('finance.compensation.commission_short', 'عمولة')}
+                        {row.commission_source === 'postings'
+                            ? <Money amount={row.commission_amount} size="xs" />
+                            : `${row.commission_percent}%`} {t('finance.compensation.commission_short', 'عمولة')}
                     </span>
                     {row.fixed_salary > 0 && (
                         <span className="inline-flex items-center gap-1 text-[11px] text-text-secondary">
@@ -172,7 +174,9 @@ export default function DoctorCompensationPage() {
                         {row.doctor_name}
                     </Link>
                     <p className="text-[11px] text-text-secondary tabular-nums">
-                        {row.treatments} {t('appointments.treatments_count', 'إجراء')} • {row.commission_percent}% {t('finance.compensation.commission_short', 'عمولة')}
+                        {row.treatments} {t('appointments.treatments_count', 'إجراء')} • {row.commission_source === 'postings'
+                            ? <Money amount={row.commission_amount} size="xs" />
+                            : `${row.commission_percent}%`} {t('finance.compensation.commission_short', 'عمولة')}
                     </p>
                 </div>
                 <div className="text-end">

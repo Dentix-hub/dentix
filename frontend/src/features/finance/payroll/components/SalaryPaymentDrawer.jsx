@@ -7,6 +7,8 @@ import {
     FileText,
 } from 'lucide-react';
 import DentixDrawer from '@/shared/ui/DentixDrawer';
+import FencedOperationNotice from '@/shared/ui/FencedOperationNotice';
+import { useFencedOperations } from '@/pwa/useFencedOperations';
 import Money from '../../components/Money';
 import { getPayrollRoleLabel } from '../../utils/financeLabels';
 import { formatApiError } from '@/utils/formatApiError';
@@ -33,6 +35,12 @@ export default function SalaryPaymentDrawer({
     const [daysWorked, setDaysWorked] = useState('');
     const [notes, setNotes] = useState('');
     const [formError, setFormError] = useState('');
+    const [fencedConfirmed, setFencedConfirmed] = useState(false);
+
+    const fencedOps = useFencedOperations({
+        operation: 'salary.create',
+        targetId: employee ? `${employee.id}:${month}` : '__none__',
+    });
 
     const payable = Number(employee?.payable_amount !== undefined ? employee.payable_amount : (employee?.prorated_salary || 0));
     const alreadyPaid = Number(employee?.paid_amount !== undefined ? employee.paid_amount : (employee?.payment?.amount || 0));
@@ -58,6 +66,7 @@ export default function SalaryPaymentDrawer({
             setDaysWorked(String(employee.days_worked || employee.days_in_month || 30));
             setNotes('');
             setFormError('');
+            setFencedConfirmed(false);
         }
     }, [employee, remaining, payable]);
 
@@ -93,6 +102,9 @@ export default function SalaryPaymentDrawer({
             return;
         }
 
+        if (fencedOps.length > 0 && !fencedConfirmed) {
+            return;
+        }
         const days = parseInt(daysWorked, 10);
 
         try {
@@ -109,7 +121,11 @@ export default function SalaryPaymentDrawer({
                 payload.overtime = adjOvertime;
                 payload.deductions = adjDeductions;
             }
+            if (fencedOps.length > 0 && fencedConfirmed) {
+                payload.confirmNewAfterFenced = true;
+            }
             await onSave(payload);
+            setFencedConfirmed(false);
             onClose();
         } catch (err) {
             setFormError(
@@ -149,6 +165,13 @@ export default function SalaryPaymentDrawer({
                                 {formError}
                             </div>
                         )}
+
+                        <FencedOperationNotice
+                            fencedOperations={fencedOps}
+                            confirmed={fencedConfirmed}
+                            onConfirmChange={setFencedConfirmed}
+                            disabled={isSaving}
+                        />
 
                         <div className="space-y-2.5 rounded-card border border-border bg-surface-subtle/40 p-4">
                             {employee.base_salary != null && (employee.is_new_this_month || Number(employee.base_salary) !== payable) && (
@@ -373,7 +396,7 @@ export default function SalaryPaymentDrawer({
                         <button
                             type="submit"
                             form="salary-payment-form"
-                            disabled={isSaving}
+                            disabled={isSaving || (fencedOps.length > 0 && !fencedConfirmed)}
                             className="flex flex-1 items-center justify-center gap-2 rounded-control bg-primary px-4 py-2.5 text-xs font-bold text-white transition-colors hover:bg-primary/90 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
                         >
                             {isSaving ? (

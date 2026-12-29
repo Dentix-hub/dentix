@@ -31,6 +31,11 @@ async def test_profitability_attributes_legacy_payments_through_tenant_patient(m
     ]
     cogs_mock = AsyncMock(return_value=5.0)
     monkeypatch.setattr(metrics_router.inventory_service, "get_cogs_summary", cogs_mock)
+    monkeypatch.setattr(
+        metrics_router,
+        "get_tenant_timezone",
+        AsyncMock(return_value="Africa/Cairo"),
+    )
     user = SimpleNamespace(role="admin", tenant_id=7)
 
     response = await metrics_router.get_profitability(period="30d", db=db, current_user=user)

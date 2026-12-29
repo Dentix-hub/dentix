@@ -1,6 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
-import { getPayments, createPayment, deletePayment } from '@/api/billing';
+import * as billingApi from '@/api/billing';
+import { parseExplicitFileNumberParam } from '../../patient-accounts/hooks/usePatientAccounts';
 import { queryKeys } from '@/lib/queryClient';
 import { financeKeys } from '../../queryKeys';
 
@@ -22,7 +23,10 @@ export function usePayments(pageSize = 20) {
     const from = searchParams.get('from') || '';
     const to = searchParams.get('to') || '';
     const patientId = positiveIntParam(searchParams.get('patient_id'));
-    const fileNumber = positiveIntParam(searchParams.get('file_number'));
+    const hasRawFileNumber = searchParams.has('file_number');
+    const rawFileNumber = searchParams.get('file_number');
+    const fileNumber = hasRawFileNumber ? parseExplicitFileNumberParam(rawFileNumber) : null;
+    const hasInvalidFileNumber = hasRawFileNumber && fileNumber === null;
     const paymentId = positiveIntParam(searchParams.get('payment_id'));
     const doctorId = positiveIntParam(searchParams.get('doctor_id'));
     const pageParam = Number.parseInt(searchParams.get('page') || '1', 10);
@@ -35,6 +39,8 @@ export function usePayments(pageSize = 20) {
         to,
         patientId,
         fileNumber,
+        hasInvalidFileNumber,
+        rawFileNumber: hasInvalidFileNumber ? (rawFileNumber ?? '') : null,
         paymentId,
         doctorId,
         skip,
@@ -52,11 +58,11 @@ export function usePayments(pageSize = 20) {
             if (from) params.start_date = from;
             if (to) params.end_date = to;
             if (patientId) params.patient_id = patientId;
-            if (fileNumber) params.file_number = fileNumber;
+            if (hasRawFileNumber) params.file_number = fileNumber ?? (rawFileNumber ?? '');
             if (paymentId) params.payment_id = paymentId;
             if (doctorId) params.doctor_id = doctorId;
 
-            const res = await getPayments(params);
+            const res = await billingApi.getPayments(params);
             return Array.isArray(res.data?.data)
                 ? res.data.data
                 : Array.isArray(res.data)
@@ -141,6 +147,8 @@ export function usePayments(pageSize = 20) {
             queryClient.invalidateQueries({ queryKey: queryKeys.dashboardStats }),
             queryClient.invalidateQueries({ queryKey: queryKeys.todayPayments }),
             queryClient.invalidateQueries({ queryKey: queryKeys.todayDebtors }),
+            queryClient.invalidateQueries({ queryKey: ['patient-installments'] }),
+            queryClient.invalidateQueries({ queryKey: ['installments-due'] }),
             queryClient.invalidateQueries({
                 predicate: (query) => Array.isArray(query.queryKey) && query.queryKey[0] === 'patient',
             }),
@@ -148,12 +156,20 @@ export function usePayments(pageSize = 20) {
     };
 
     const createMutation = useMutation({
-        mutationFn: (data) => createPayment(data),
+        networkMode: 'always',
+        mutationFn: (data) => billingApi.createPayment(data),
         onSuccess: invalidatePaymentTruth,
     });
 
-    const deleteMutation = useMutation({
-        mutationFn: (id) => deletePayment(id),
+    const voidMutation = useMutation({
+        networkMode: 'always',
+        mutationFn: (payload) => {
+            if (payload && typeof payload === 'object') {
+                const targetId = payload.id ?? payload.paymentId;
+                return billingApi.voidPayment(targetId, payload.reason ?? null, payload.options);
+            }
+            return billingApi.voidPayment(payload, null);
+        },
         onSuccess: invalidatePaymentTruth,
     });
 
@@ -164,13 +180,14 @@ export function usePayments(pageSize = 20) {
         to,
         patientId,
         fileNumber,
+        hasInvalidFileNumber,
         paymentId,
         doctorId,
         currentPage,
         pageSize,
         hasNextPage,
         hasPrevPage: currentPage > 1,
-        hasIdentifierFilters: Boolean(patientId || fileNumber || paymentId || doctorId),
+        hasIdentifierFilters: Boolean(patientId || hasRawFileNumber || paymentId || doctorId),
         isLoading: paymentsQuery.isLoading,
         isError: paymentsQuery.isError,
         refetch: paymentsQuery.refetch,
@@ -182,7 +199,9 @@ export function usePayments(pageSize = 20) {
         clearIdentifierFilters,
         createPayment: createMutation.mutateAsync,
         isCreating: createMutation.isPending,
-        deletePayment: deleteMutation.mutateAsync,
-        isDeleting: deleteMutation.isPending,
+        voidPayment: voidMutation.mutateAsync,
+        isVoiding: voidMutation.isPending,
+        deletePayment: voidMutation.mutateAsync,
+        isDeleting: voidMutation.isPending,
     };
 }

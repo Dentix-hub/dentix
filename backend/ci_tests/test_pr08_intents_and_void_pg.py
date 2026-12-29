@@ -95,10 +95,12 @@ def _seed_tenant_and_users(conn, tenant_id: int = 98001):
                 (98201, %s, 'Patient A', 101, FALSE, NOW()),
                 (98202, %s, 'Patient B', 102, FALSE, NOW()),
                 (98203, %s, 'Patient C', 103, FALSE, NOW()),
-                (98204, %s, 'Patient D', 104, FALSE, NOW())
+                (98204, %s, 'Patient D', 104, FALSE, NOW()),
+                (98205, %s, 'Patient E', 105, FALSE, NOW()),
+                (98206, %s, 'Patient F', 106, FALSE, NOW())
             ON CONFLICT (id) DO NOTHING
             """,
-            (tenant_id, tenant_id, tenant_id, tenant_id),
+            (tenant_id,) * 6,
         )
         cur.execute(
             """
@@ -350,8 +352,23 @@ def test_pr08_t022_t023_t024_t025_t026_on_pg15(monkeypatch):
                         commit=True,
                     )
 
+                assert [item["amount"] for item in plan_c["items"]] == [
+                    "3333.33",
+                    "3333.33",
+                    "3333.34",
+                ]
+
+                payment_ready = asyncio.Event()
+                payment_pids: set[int] = set()
+
                 async def _try_alloc():
                     async with session_factory() as s:
+                        # Hold both live PostgreSQL transactions open before either allocation.
+                        payment_pids.add((await s.execute(select(func.pg_backend_pid()))).scalar_one())
+                        if len(payment_pids) == 2:
+                            payment_ready.set()
+                        await asyncio.wait_for(payment_ready.wait(), timeout=10)
+                        assert len(payment_pids) == 2
                         try:
                             await allocate_existing_payment(
                                 s,
@@ -370,6 +387,7 @@ def test_pr08_t022_t023_t024_t025_t026_on_pg15(monkeypatch):
                             return "ok"
                         except HTTPException as exc:
                             await s.rollback()
+                            assert exc.detail == "Total allocations exceed payment amount"
                             return f"err:{exc.status_code}"
 
                 alloc_results = await asyncio.gather(_try_alloc(), _try_alloc())
@@ -387,6 +405,118 @@ def test_pr08_t022_t023_t024_t025_t026_on_pg15(monkeypatch):
                     ).scalar_one()
                     assert Decimal(str(total_alloc)) == Decimal("2000.00")
 
+                # T-025 gap: two distinct payments race to allocate 2000 each
+                # against the same 3333.34 installment item (item cap).
+                async with session_factory() as s:
+                    pay_item_1 = await BillingService(s, 98001).create_payment(
+                        schemas.PaymentCreate(
+                            patient_id=98203,
+                            expected_clinic_file_number=103,
+                            amount=Decimal("2000.00"),
+                        ),
+                        commit=True,
+                    )
+                async with session_factory() as s:
+                    pay_item_2 = await BillingService(s, 98001).create_payment(
+                        schemas.PaymentCreate(
+                            patient_id=98203,
+                            expected_clinic_file_number=103,
+                            amount=Decimal("2000.00"),
+                        ),
+                        commit=True,
+                    )
+
+                target_item = plan_c["items"][2]
+                assert target_item["amount"] == "3333.34"
+
+                item_ready = asyncio.Event()
+                item_pids: set[int] = set()
+
+                async def _try_item_alloc(payment_id):
+                    async with session_factory() as s:
+                        # Hold both live PostgreSQL transactions open before either allocation.
+                        item_pids.add((await s.execute(select(func.pg_backend_pid()))).scalar_one())
+                        if len(item_pids) == 2:
+                            item_ready.set()
+                        await asyncio.wait_for(item_ready.wait(), timeout=10)
+                        assert len(item_pids) == 2
+                        try:
+                            await allocate_existing_payment(
+                                s,
+                                admin,
+                                plan_c["id"],
+                                InstallmentAllocateExistingRequest(
+                                    payment_id=payment_id,
+                                    allocations=[
+                                        AllocationSpec(
+                                            installment_item_id=target_item["id"],
+                                            amount=Decimal("2000.00"),
+                                        )
+                                    ],
+                                ),
+                            )
+                            return "ok"
+                        except HTTPException as exc:
+                            await s.rollback()
+                            assert exc.detail.startswith("Allocation exceeds remaining amount for installment #")
+                            return f"err:{exc.status_code}"
+
+                item_alloc_results = await asyncio.gather(
+                    _try_item_alloc(pay_item_1.id),
+                    _try_item_alloc(pay_item_2.id),
+                )
+                assert item_alloc_results.count("ok") == 1
+                assert sum(1 for r in item_alloc_results if r.startswith("err:422")) == 1
+
+                async with session_factory() as s:
+                    item_total_alloc = (
+                        await s.execute(
+                            select(func.coalesce(func.sum(models.InstallmentPaymentAllocation.amount), 0)).where(
+                                models.InstallmentPaymentAllocation.tenant_id == 98001,
+                                models.InstallmentPaymentAllocation.installment_item_id == target_item["id"],
+                                models.InstallmentPaymentAllocation.is_voided.is_(False),
+                            )
+                        )
+                    ).scalar_one()
+                    assert Decimal(str(item_total_alloc)) == Decimal("2000.00")
+                    assert Decimal(str(item_total_alloc)) <= Decimal(target_item["amount"])
+
+                    payment_totals = []
+                    for payment_id in (pay_item_1.id, pay_item_2.id):
+                        pay_total = (
+                            await s.execute(
+                                select(func.coalesce(func.sum(models.InstallmentPaymentAllocation.amount), 0)).where(
+                                    models.InstallmentPaymentAllocation.tenant_id == 98001,
+                                    models.InstallmentPaymentAllocation.payment_id == payment_id,
+                                    models.InstallmentPaymentAllocation.is_voided.is_(False),
+                                )
+                            )
+                        ).scalar_one()
+                        pay_total_dec = Decimal(str(pay_total))
+                        assert pay_total_dec in (Decimal("0.00"), Decimal("2000.00"))
+                        assert pay_total_dec <= Decimal("2000.00")
+                        payment_totals.append(pay_total_dec)
+                    assert sum(payment_totals, Decimal("0.00")) == Decimal("2000.00")
+
+                    plans_after_cap = await list_patient_installments(s, admin, 98203)
+                    plan_after_cap = next(
+                        p for p in plans_after_cap["plans"] if p["id"] == plan_c["id"]
+                    )
+                    assert [item["amount"] for item in plan_after_cap["items"]] == [
+                        "3333.33",
+                        "3333.33",
+                        "3333.34",
+                    ]
+                    assert sum(
+                        (Decimal(item["amount"]) for item in plan_after_cap["items"]),
+                        Decimal("0.00"),
+                    ) == Decimal("10000.00")
+                    plan_item_after = next(
+                        item for item in plan_after_cap["items"] if item["id"] == target_item["id"]
+                    )
+                    assert plan_item_after["paid_amount"] == "2000.00"
+                    assert plan_item_after["remaining_amount"] == "1333.34"
+
                 # ---------------------------------------------------------------
                 # T-026: Void competes with refund -> valid serial outcome, never negative net_paid
                 # ---------------------------------------------------------------
@@ -400,10 +530,10 @@ def test_pr08_t022_t023_t024_t025_t026_on_pg15(monkeypatch):
                         commit=True,
                     )
 
-                async def _race_void():
+                async def _race_void(payment_id):
                     async with session_factory() as s:
                         try:
-                            await BillingService(s, 98001).void_payment(pay_d.id, admin, reason="race")
+                            await BillingService(s, 98001).void_payment(payment_id, admin, reason="race")
                             return "voided"
                         except (PaymentVoidConflictError, PaymentAlreadyVoidedError):
                             await s.rollback()
@@ -425,7 +555,7 @@ def test_pr08_t022_t023_t024_t025_t026_on_pg15(monkeypatch):
                             await s.rollback()
                             return "refund_rejected"
 
-                v_res, r_res = await asyncio.gather(_race_void(), _race_refund())
+                v_res, r_res = await asyncio.gather(_race_void(pay_d.id), _race_refund())
                 assert {v_res, r_res} in (
                     {"voided", "refund_rejected"},
                     {"void_rejected", "refunded"},
@@ -434,6 +564,49 @@ def test_pr08_t022_t023_t024_t025_t026_on_pg15(monkeypatch):
                 async with session_factory() as s:
                     summary_d = await PatientAccountAdjustmentService(s, 98001).get_patient_account_summary(98204)
                     assert summary_d["net_paid"] == Decimal("0.00")
+                # T-026 second race, with independent balances and both transfer legs.
+                async with session_factory() as s:
+                    receipt = await BillingService(s, 98001).create_payment(
+                        schemas.PaymentCreate(
+                            patient_id=98205, expected_clinic_file_number=105, amount=Decimal("1000")
+                        ),
+                        commit=True,
+                    )
+
+                async def _race_transfer():
+                    async with session_factory() as s:
+                        try:
+                            await PatientAccountAdjustmentService(s, 98001).create_credit_transfer(
+                                schemas.PatientCreditTransferCreate(
+                                    source_patient_id=98205, source_expected_clinic_file_number=105,
+                                    destination_patient_id=98206, destination_expected_clinic_file_number=106,
+                                    amount=Decimal("1000"),
+                                ),
+                                admin,
+                            )
+                            return "transferred"
+                        except ValueError:
+                            await s.rollback()
+                            return "transfer_rejected"
+
+                void, transfer = await asyncio.gather(_race_void(receipt.id), _race_transfer())
+                assert (void, transfer) in {
+                    ("voided", "transfer_rejected"), ("void_rejected", "transferred"),
+                }
+                async with session_factory() as s:
+                    svc = PatientAccountAdjustmentService(s, 98001)
+                    assert (await svc.get_patient_account_summary(98205))["net_paid"] == Decimal("0")
+                    expected = Decimal("1000") if transfer == "transferred" else Decimal("0")
+                    assert (await svc.get_patient_account_summary(98206))["net_paid"] == expected
+                    adj = models.PatientAccountAdjustment
+                    legs = (await s.scalars(select(adj).where(
+                        adj.tenant_id == 98001, adj.patient_id.in_([98205, 98206])
+                    ))).all()
+                    assert len(legs) == (2 if expected else 0)
+                    if expected:
+                        assert legs[0].transfer_group_id and legs[0].transfer_group_id == legs[1].transfer_group_id
+                        assert all(not leg.is_voided and leg.amount == expected for leg in legs)
+                        assert {leg.adjustment_type for leg in legs} == {"transfer_in", "transfer_out"}
             finally:
                 await engine.dispose()
 

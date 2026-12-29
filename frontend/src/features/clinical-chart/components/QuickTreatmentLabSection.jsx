@@ -1,5 +1,6 @@
 import { FlaskConical } from 'lucide-react';
 import LabOrderStatusActions from '@/features/lab/LabOrderStatusActions';
+import FencedOperationNotice from '@/shared/ui/FencedOperationNotice';
 
 const LAB_STATUS_CONFIG = {
     pending: {
@@ -61,6 +62,9 @@ const QuickTreatmentLabSection = ({
     paymentError,
     setPaymentError,
     handleRecordLabPayment,
+    fencedOperations = [],
+    fencedConfirmed = false,
+    onFencedConfirmChange,
     isMultiTooth = false,
     isCombinedTreatment = false,
     selectedTeethFdi = [],
@@ -242,6 +246,12 @@ const QuickTreatmentLabSection = ({
                                 {paymentError && (
                                     <div className="text-xs text-red-600 dark:text-red-400 font-semibold">{paymentError}</div>
                                 )}
+                                <FencedOperationNotice
+                                    fencedOperations={fencedOperations}
+                                    confirmed={fencedConfirmed}
+                                    onConfirmChange={onFencedConfirmChange}
+                                    disabled={isSubmittingPayment}
+                                />
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                                     <div>
                                         <label htmlFor="quick-sheet-payment-amount" className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
@@ -274,7 +284,7 @@ const QuickTreatmentLabSection = ({
                                 </div>
                                 <button
                                     type="button"
-                                    disabled={isSubmittingPayment}
+                                    disabled={isSubmittingPayment || (fencedOperations.length > 0 && !fencedConfirmed)}
                                     onClick={handleRecordLabPayment}
                                     className="w-full rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-bold text-white transition-colors hover:bg-teal-700 disabled:opacity-50"
                                 >

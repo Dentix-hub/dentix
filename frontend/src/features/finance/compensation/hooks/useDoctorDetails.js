@@ -41,6 +41,7 @@ export function useDoctorDetails(doctorId) {
     };
 
     const updateMutation = useMutation({
+        networkMode: 'always',
         mutationFn: (data) => updateDoctorCompensation(effectiveDoctorId, data),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: financeKeys.compensationRoot() });

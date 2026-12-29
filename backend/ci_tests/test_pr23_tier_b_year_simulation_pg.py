@@ -105,12 +105,13 @@ def test_pr23_tier_b_365_days_3_clinics_and_25_browser_checkpoints_pg15() -> Non
         assert report["execution_counts"]["csv_reconciliations"] == 3
         assert report["execution_counts"]["browser_checkpoints"] == 25
 
-        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as tf:
-            json.dump(report["browser_checkpoints"], tf)
-            cp_path = Path(tf.name)
-        try:
+        # Playwright clears its output directory on startup. Never remove another lane's traces.
+        with tempfile.TemporaryDirectory() as work:
+            cp_path = Path(work) / "checkpoints.json"
+            cp_path.write_text(json.dumps(report["browser_checkpoints"]), encoding="utf-8")
             proc = subprocess.run(
-                ["npx", "playwright", "test", "--config=playwright.pr23.config.ts"],
+                ["npx", "playwright", "test", "--config=playwright.pr23.config.ts",
+                 "--output", str(Path(work) / "artifacts")],
                 cwd=str(repo_root / "frontend"),
                 env={
                     **dict(__import__("os").environ),
@@ -121,5 +122,3 @@ def test_pr23_tier_b_365_days_3_clinics_and_25_browser_checkpoints_pg15() -> Non
                 timeout=120,
             )
             assert proc.returncode == 0, f"Playwright PR-23 failed:\n{proc.stdout}\n{proc.stderr}"
-        finally:
-            cp_path.unlink(missing_ok=True)

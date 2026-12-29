@@ -161,7 +161,9 @@ export function computeStatusDistribution(appointments, t) {
         },
         {
             name: t('appointments.status.waiting'),
-            value: appointments.filter((appointment) => appointment.status === 'Waiting').length,
+            value: appointments.filter(
+                (appointment) => appointment.status === 'Waiting' || appointment.status === 'Arrived'
+            ).length,
             fill: '#f59e0b',
         },
         {

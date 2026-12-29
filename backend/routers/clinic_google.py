@@ -151,14 +151,16 @@ async def list_clinic_backups(page_token: str | None = None, db: AsyncSession = 
 
 
 @router.post('/backups/{file_id}/preview')
-async def preview_drive_backup(file_id: str, db: AsyncSession = Depends(get_async_db), user: models.User = Depends(require_permission(Permission.CLINIC_BACKUP_MANAGE))):
+async def preview_drive_backup(file_id: str, db: AsyncSession = Depends(get_async_db), user: models.User = Depends(require_permission(Permission.CLINIC_BACKUP_MANAGE)), request: Request = None):
     from sqlalchemy import text
+    from backend.routers.tenant_backups import parse_restore_start_query
     from backend.services.clinic_drive_provider import DriveFailure
     from backend.services.tenant_archive import ArchiveError, configured_keys, decode_archive
     from backend.services.tenant_backup_config import archive_max_bytes, supported_archive_revisions
     from backend.services.tenant_restore_coordinator import known_global_references
     from backend.services.tenant_restore_preview import create_restore_preview
     tenant_id = _admin(user)
+    explicit_file_floor, explicit_receipt_floor = parse_restore_start_query(request)
     generation = None
     try:
         refresh, folder, generation = await _connected_credentials(db, tenant_id)
@@ -172,6 +174,7 @@ async def preview_drive_backup(file_id: str, db: AsyncSession = Depends(get_asyn
         operation, confirmation, header, counts, mapping = await create_restore_preview(
             db, tenant_id=tenant_id, actor_id=user.id, archive=archive, installation_id=installation,
             keys=keys, supported_revisions=supported_archive_revisions(revision), external_ids=external_ids, max_bytes=limit,
+            explicit_file_floor=explicit_file_floor, explicit_receipt_floor=explicit_receipt_floor,
         )
         _, decoded = decode_archive(archive, tenant_id=tenant_id, installation_id=installation, keys=keys, max_bytes=limit)
         from backend.services.tenant_archive_adapters import adapt_archive_version
@@ -181,6 +184,7 @@ async def preview_drive_backup(file_id: str, db: AsyncSession = Depends(get_asyn
         return success_response(data={'operation_id': operation.id, 'confirmation': confirmation,
                                       'archive_digest': operation.archive_digest, 'backup_date': header['created_at'],
                                       'schema_revision': header['schema_revision'], 'counts': counts,
+                                      'explicit_file_floor': explicit_file_floor, 'explicit_receipt_floor': explicit_receipt_floor,
                                       'staff_mapping': [{'name': row.get('full_name') or row.get('username'), 'existing_user_id': mapping[row['id']]} for row in decoded['data']['staff_references']],
                                       'legacy_unverified': bool(decoded.get('legacy_unverified')), 'missing_sections': decoded.get('missing_sections', []),
                                       'attachment_availability': availability, 'expires_at': operation.expires_at.isoformat()})

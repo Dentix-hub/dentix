@@ -91,20 +91,6 @@ def test_pr06_t017_t018_t019_identity_transfer_and_masked_finance_lookup():
                     """,
                     (now_naive, now_naive),
                 )
-                # Give A 100.00 paid credit so we can test T-018 transfer to unassigned C.
-                cur.execute(
-                    """
-                    INSERT INTO payments (tenant_id, patient_id, doctor_id, amount, date, payment_method, receipt_number)
-                    VALUES (96001, 200, 96101, 100.00, %s, 'cash', 1)
-                    """,
-                    (now_naive,),
-                )
-                cur.execute(
-                    """
-                    INSERT INTO tenant_number_counters (tenant_id, kind, last_issued, updated_at)
-                    VALUES (96001, 'payment_receipt', 1, NOW())
-                    """
-                )
             conn.commit()
 
         async def _verify():
@@ -140,6 +126,25 @@ def test_pr06_t017_t018_t019_identity_transfer_and_masked_finance_lookup():
                         doctor_id=96101,
                     )
                     assert pay_b.patient_id == 202
+                    with psycopg2.connect(cluster.owner_url) as verify, verify.cursor() as cur:
+                        cur.execute(
+                            """
+                            SELECT t.patient_id, t.cost - t.discount - COALESCE((
+                                SELECT SUM(p.amount) FROM payments p
+                                WHERE p.tenant_id = t.tenant_id AND p.patient_id = t.patient_id
+                            ), 0)
+                            FROM treatments t WHERE t.tenant_id = 96001 ORDER BY t.patient_id
+                            """
+                        )
+                        assert cur.fetchall() == [(200, Decimal("500")), (202, Decimal("450"))]
+
+                    # Seed T-018 through the real service only after checking T-017.
+                    await billing.create_payment(
+                        schemas.PaymentCreate(
+                            patient_id=200, expected_clinic_file_number=198, amount=Decimal("100.00")
+                        ),
+                        doctor_id=96101,
+                    )
 
                     # T-018: verify unassigned explicitly succeeds only when NULL; wrong file rejected.
                     p_c = await verify_patient_identity(

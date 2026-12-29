@@ -403,49 +403,73 @@ class EntitlementService:
 
         from sqlalchemy.ext.asyncio import AsyncSession
 
-        async def read_policy_rows(statement):
-            if isinstance(db, AsyncSession):
-                # A failed policy query must not poison the clinical-history transaction.
-                async with db.begin_nested():
-                    result = await db.execute(statement)
-                    return result.scalars().all()
-            result = await db.execute(statement)
-            return result.scalars().all() if hasattr(result, "scalars") else []
-
         current_time = _as_utc(now or datetime.now(timezone.utc))
         now_naive = current_time.replace(tzinfo=None) if current_time.tzinfo else current_time
-
-        try:
-            # Query emergency restrictions from SystemSetting
-            prefix = "emergency_restriction_"
-            stmt_sys = select(models.SystemSetting).where(
-                models.SystemSetting.key.startswith(prefix)
+        prefix = "emergency_restriction_"
+        stmt_sys = select(models.SystemSetting).where(
+            models.SystemSetting.key.startswith(prefix)
+        )
+        stmt_ov = (
+            select(models.CommercialTenantOverride).where(
+                models.CommercialTenantOverride.tenant_id == tenant_id,
+                or_(
+                    models.CommercialTenantOverride.expires_at.is_(None),
+                    models.CommercialTenantOverride.expires_at > now_naive,
+                ),
             )
-            sys_rows = await read_policy_rows(stmt_sys)
+            if tenant_id
+            else None
+        )
+
+        def _apply_sys_rows(sys_rows):
             for r in sys_rows:
                 if getattr(r, "value", "false") == "true":
                     canon_key = canonicalize_capability_key(r.key[len(prefix):])
                     if canon_key:
                         emergency_restrictions.add(canon_key)
+
+        def _apply_ov_rows(ov_rows):
+            for r in ov_rows:
+                key = canonicalize_capability_key(r.capability_key)
+                if key and r.override_value != "inherit":
+                    commercial_overrides[key] = r.override_value == "allow"
+
+        if isinstance(db, AsyncSession):
+            try:
+                # Coalesce both policy lookups into one savepoint so a failed
+                # policy query cannot poison the clinical-history transaction.
+                async with db.begin_nested():
+                    sys_rows = (await db.execute(stmt_sys)).scalars().all()
+                    _apply_sys_rows(sys_rows)
+                    if stmt_ov is not None:
+                        ov_rows = (await db.execute(stmt_ov)).scalars().all()
+                        _apply_ov_rows(ov_rows)
+            except Exception as exc:
+                # PostgreSQL rolls back any SET LOCAL emitted inside a failed
+                # savepoint, so force the RLS session to re-bind on next query.
+                if hasattr(db, "_rls_dirty"):
+                    db._rls_dirty = True
+                logger.warning(
+                    "Failed to query entitlement policy for tenant %s: %s",
+                    tenant_id,
+                    exc,
+                )
+                return set(CAPABILITY_REGISTRY), {}
+            return emergency_restrictions, commercial_overrides
+
+        try:
+            result = await db.execute(stmt_sys)
+            sys_rows = result.scalars().all() if hasattr(result, "scalars") else []
+            _apply_sys_rows(sys_rows)
         except Exception as exc:
             logger.warning("Failed to query emergency restrictions: %s", exc)
             return set(CAPABILITY_REGISTRY), {}
 
-        if tenant_id:
+        if stmt_ov is not None:
             try:
-                # Query tenant commercial overrides
-                stmt_ov = select(models.CommercialTenantOverride).where(
-                    models.CommercialTenantOverride.tenant_id == tenant_id,
-                    or_(
-                        models.CommercialTenantOverride.expires_at.is_(None),
-                        models.CommercialTenantOverride.expires_at > now_naive,
-                    ),
-                )
-                ov_rows = await read_policy_rows(stmt_ov)
-                for r in ov_rows:
-                    key = canonicalize_capability_key(r.capability_key)
-                    if key and r.override_value != "inherit":
-                        commercial_overrides[key] = r.override_value == "allow"
+                result = await db.execute(stmt_ov)
+                ov_rows = result.scalars().all() if hasattr(result, "scalars") else []
+                _apply_ov_rows(ov_rows)
             except Exception as exc:
                 logger.warning("Failed to query commercial overrides for tenant %s: %s", tenant_id, exc)
                 return set(CAPABILITY_REGISTRY), {}

@@ -4,8 +4,10 @@ import Input from '../Input';
 import Modal from '../Modal';
 import DateTimePicker from '../DateTimePicker';
 import { PAYMENT_METHODS } from '@/features/finance/utils/paymentMethods';
+import FencedOperationNotice from '@/shared/ui/FencedOperationNotice';
+import { useFencedOperations } from '@/pwa/useFencedOperations';
 
-export default function PaymentModal({ isOpen, onClose, onAdd, remainingBalance = null }) {
+export default function PaymentModal({ isOpen, onClose, onAdd, remainingBalance = null, patientId = null }) {
     const [payment, setPayment] = useState({
         amount: '',
         notes: '',
@@ -14,6 +16,13 @@ export default function PaymentModal({ isOpen, onClose, onAdd, remainingBalance 
     });
     const [error, setError] = useState('');
     const [overpaymentConfirmed, setOverpaymentConfirmed] = useState(false);
+    const [fencedConfirmed, setFencedConfirmed] = useState(false);
+    const [isSaving, setIsSaving] = useState(false);
+
+    const fencedOps = useFencedOperations({
+        operation: 'payment.create',
+        targetId: patientId !== null && patientId !== undefined && patientId !== '' ? patientId : '__none__',
+    });
 
     const numericAmount = Number(payment.amount);
     const balance = remainingBalance === null || remainingBalance === undefined || remainingBalance === ''
@@ -26,12 +35,12 @@ export default function PaymentModal({ isOpen, onClose, onAdd, remainingBalance 
     const isOverpayment = excessAmount > 0;
     const isSubmitBlocked = isOverpayment && !overpaymentConfirmed;
 
-    const handleSave = () => {
+    const handleSave = async () => {
         if (payment.amount === '' || !Number.isFinite(numericAmount) || numericAmount <= 0) {
             setError('يرجى إدخال مبلغ أكبر من صفر');
             return;
         }
-        if (isSubmitBlocked) {
+        if (isSubmitBlocked || (fencedOps.length > 0 && !fencedConfirmed) || isSaving) {
             return;
         }
         setError('');
@@ -44,14 +53,28 @@ export default function PaymentModal({ isOpen, onClose, onAdd, remainingBalance 
                 ? { payment_method: payment.payment_method }
                 : {}),
         };
-        onAdd(submissionData);
-        setPayment({
-            amount: '',
-            notes: '',
-            date: new Date().toISOString().split('T')[0],
-            payment_method: 'cash',
-        });
-        setOverpaymentConfirmed(false);
+        const opOptions = fencedOps.length > 0 && fencedConfirmed
+            ? { confirmNewAfterFenced: true }
+            : undefined;
+        setIsSaving(true);
+        try {
+            const result = opOptions ? onAdd(submissionData, opOptions) : onAdd(submissionData);
+            if (result && typeof result.then === 'function') {
+                await result;
+            }
+            setPayment({
+                amount: '',
+                notes: '',
+                date: new Date().toISOString().split('T')[0],
+                payment_method: 'cash',
+            });
+            setOverpaymentConfirmed(false);
+            setFencedConfirmed(false);
+        } catch {
+            // Preserve form inputs so the user can fix or retry safely.
+        } finally {
+            setIsSaving(false);
+        }
     };
 
     return (
@@ -62,6 +85,12 @@ export default function PaymentModal({ isOpen, onClose, onAdd, remainingBalance 
             maxWidth="max-w-md"
         >
             <div className="space-y-4">
+                <FencedOperationNotice
+                    fencedOperations={fencedOps}
+                    confirmed={fencedConfirmed}
+                    onConfirmChange={setFencedConfirmed}
+                    disabled={isSaving}
+                />
                 <Input
                     label="المبلغ المدفوع"
                     value={payment.amount}
@@ -153,8 +182,8 @@ export default function PaymentModal({ isOpen, onClose, onAdd, remainingBalance 
                 </div>
 
                 <div className="flex justify-end gap-3 pt-1">
-                    <Button variant="ghost" onClick={onClose}>إلغاء</Button>
-                    <Button onClick={handleSave} disabled={isSubmitBlocked}>إضافة</Button>
+                    <Button variant="ghost" onClick={onClose} disabled={isSaving}>إلغاء</Button>
+                    <Button onClick={handleSave} disabled={isSubmitBlocked || isSaving || (fencedOps.length > 0 && !fencedConfirmed)}>إضافة</Button>
                 </div>
             </div>
         </Modal>

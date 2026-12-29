@@ -36,7 +36,7 @@ class FinancialIntent(Base):
             name="uq_financial_intents_scope_key",
         ),
         CheckConstraint(
-            "status IN ('pending', 'completed', 'failed')",
+            "status IN ('pending', 'completed', 'failed', 'fenced')",
             name="ck_financial_intents_status_valid",
         ),
         Index(

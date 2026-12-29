@@ -40,6 +40,7 @@ const ReceiveStockModal = ({ isOpen, onClose }) => {
     });
 
     const mutation = useMutation({
+        networkMode: 'always',
         mutationFn: (data) => {
             let finalExpiry = data.expiry_date;
             if (typeof finalExpiry === 'string') {

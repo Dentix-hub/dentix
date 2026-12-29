@@ -1,6 +1,6 @@
 """Billing and financial schemas."""
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, field_validator
 from typing import Optional, List
 from datetime import datetime, date
 from decimal import Decimal
@@ -26,6 +26,9 @@ def validate_not_laboratory_category(category: Optional[str]) -> Optional[str]:
     return category
 
 
+ExpectedClinicFileNumber = Optional[StrictInt | StrictStr]
+
+
 class PaymentBase(BaseModel):
     patient_id: int
     doctor_id: Optional[int] = None
@@ -47,7 +50,7 @@ class PaymentBase(BaseModel):
 
 
 class PaymentCreate(PaymentBase):
-    expected_clinic_file_number: Optional[int | str] = None
+    expected_clinic_file_number: ExpectedClinicFileNumber = None
 
     model_config = ConfigDict(
         json_schema_extra={
@@ -71,6 +74,7 @@ class Payment(PaymentBase):
     date: datetime
     patient_name: Optional[str] = None
     patient_file_number: Optional[int] = None
+    patient_clinic_file_number: Optional[int] = None
     receipt_number: Optional[int] = None
     is_voided: bool = False
     voided_at: Optional[datetime] = None
@@ -117,7 +121,10 @@ class Expense(ExpenseBase):
 class FinancialStats(BaseModel):
     total_revenue: float
     total_received: float
-    outstanding: float
+    outstanding: NonNegativeMoney
+    gross_receivables: NonNegativeMoney = Decimal("0.00")
+    patient_credit_liabilities: NonNegativeMoney = Decimal("0.00")
+    net_position: Money = Decimal("0.00")
     monthly_revenue: float
     total_expenses: float = 0.0
     net_profit: float = 0.0
@@ -134,7 +141,10 @@ class DashboardStats(BaseModel):
     revenue_chart: List[dict] = []
     total_revenue: float
     total_received: float
-    outstanding: float
+    outstanding: NonNegativeMoney
+    gross_receivables: NonNegativeMoney = Decimal("0.00")
+    patient_credit_liabilities: NonNegativeMoney = Decimal("0.00")
+    net_position: Money = Decimal("0.00")
     monthly_revenue: float
     total_expenses: float = 0.0
     net_profit: float = 0.0
@@ -181,7 +191,7 @@ class InvoiceTotals(BaseModel):
 
 class PatientDiscountCreate(BaseModel):
     patient_id: int
-    expected_clinic_file_number: Optional[int | str] = None
+    expected_clinic_file_number: ExpectedClinicFileNumber = None
     amount: PositiveMoney
     doctor_id: Optional[int] = None
     date: Optional[datetime] = None
@@ -190,7 +200,7 @@ class PatientDiscountCreate(BaseModel):
 
 class PatientRefundCreate(BaseModel):
     patient_id: int
-    expected_clinic_file_number: Optional[int | str] = None
+    expected_clinic_file_number: ExpectedClinicFileNumber = None
     amount: PositiveMoney
     doctor_id: Optional[int] = None
     date: Optional[datetime] = None
@@ -200,8 +210,8 @@ class PatientRefundCreate(BaseModel):
 class PatientCreditTransferCreate(BaseModel):
     source_patient_id: int
     destination_patient_id: int
-    source_expected_clinic_file_number: Optional[int | str] = None
-    destination_expected_clinic_file_number: Optional[int | str] = None
+    source_expected_clinic_file_number: ExpectedClinicFileNumber = None
+    destination_expected_clinic_file_number: ExpectedClinicFileNumber = None
     amount: PositiveMoney
     source_doctor_id: Optional[int] = None
     destination_doctor_id: Optional[int] = None
@@ -267,9 +277,25 @@ class PatientInvoice(BaseModel):
     clinic_phone: Optional[str] = None
     patient_id: int
     patient_name: str
+    clinic_file_number: Optional[int] = None
     patient_phone: Optional[str] = None
     data_as_of: Optional[datetime] = None
     line_items: List[InvoiceLineItem]
     payments: List[InvoicePayment]
     adjustments: List[PatientAccountAdjustmentOut] = Field(default_factory=list)
     totals: InvoiceTotals
+
+
+class CreditAllocationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    patient_id: StrictInt = Field(gt=0)
+    expected_clinic_file_number: StrictInt | StrictStr
+    treatment_id: StrictInt = Field(gt=0)
+    amount: PositiveMoney
+
+    @field_validator("amount", mode="before")
+    @classmethod
+    def reject_boolean_amount(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("Amount must be monetary")
+        return value

@@ -28,31 +28,16 @@ def test_intent_scoring():
     # Medium confidence (Missing Phone)
     medium = detector._detect_patient_registration("سجل مريض اسمه أحمد محمد سن 30")
     print(f"Medium Case: Score={medium.confidence if medium else 'None'}")
-    # Based on my logic: 0.5 (kw) + 0.3 (name) + 0.1 (age) = 0.9?
-    # Wait, my logic was:
-    # score = 0.5
-    # if name: score += 0.3
-    # if phone: score += 0.1
-    # if age: score += 0.1
-    # name >= 3 words: +0.05
-    # So Name+Age = 0.5+0.3+0.1 = 0.9.
-    # So it returns DetectedIntent.
-    # skip_llm = score >= 0.60. So True.
-    # This seems correct, we want to skip LLM and let handler ask for missing phone.
+    assert medium is not None and medium.skip_llm is True
+    assert "phone" in medium.missing_fields
 
-    # Low confidence (Keyword only)
+    # SPEC §2.5 requires local structured intake even for a keyword-only request.
     low = detector._detect_patient_registration("عايز اسجل مريض")
-    print(f"Low Case: Score={low.confidence if low else 'None'}")
-    # score = 0.5. < 0.60.
-    # skip_llm = False.
-    # So it returns Detected with skip_llm=False?
-    # Let's check logic:
-    # if matched: ... return DetectedIntent(...)
-    # Yes.
-    if low:
-        assert low.skip_llm is False
-    else:
-        print("Low case returned None (Expected if threshold logic differs)")
+    assert low is not None
+    assert low.intent == "patient_registration"
+    assert low.skip_llm is True
+    assert {"patient_name", "phone", "age"}.issubset(low.missing_fields)
+    assert all(low.extracted_data.get(field) is None for field in ("patient_name", "phone", "age"))
 
 
 def test_schema_validation():

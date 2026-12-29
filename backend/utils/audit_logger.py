@@ -56,6 +56,13 @@ def log_system_error(error_type: str, error: Exception, context: str = ""):
     )
 
 
+class MandatoryAuditLogError(RuntimeError):
+    code = "audit_log_recording_failed"
+
+    def __init__(self):
+        super().__init__(self.code)
+
+
 def log_admin_action(
     db: Session | AsyncSession,
     admin_user: models.User,
@@ -67,11 +74,20 @@ def log_admin_action(
     new_value: dict = None,
     target_user_id: int = None,
     tenant_id: int = None,
+    *,
+    mandatory: bool = False,
 ):
     """
     Create an audit log entry in the database AND log to system logs.
     """
     try:
+        if mandatory:
+            ids = (entity_id, tenant_id, target_user_id, admin_user.id, admin_user.tenant_id)
+            if (any(type(value) is not int or value <= 0 for value in ids)
+                    or admin_user.tenant_id != tenant_id
+                    or not isinstance(admin_user.username, str)
+                    or not admin_user.username.strip()):
+                raise MandatoryAuditLogError()
         # 1. System Log
         actor = (
             admin_user.username
@@ -105,6 +121,8 @@ def log_admin_action(
         # We don't commit here to allow the caller to group it with the main transaction
 
     except Exception as e:
+        if mandatory:
+            raise MandatoryAuditLogError() from None
         log_system_error(
             "AUDIT_LOG_FAILURE", e, f"Failed to log action {action} for {entity_type}"
         )

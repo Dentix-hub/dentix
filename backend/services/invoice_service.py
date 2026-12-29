@@ -72,6 +72,7 @@ class InvoiceService:
             .where(
                 models.Payment.patient_id == patient_id,
                 models.Payment.tenant_id == self.tenant_id,
+                models.Payment.is_voided.is_(False),
             )
             .order_by(models.Payment.date.asc(), models.Payment.id.asc())
         )
@@ -171,6 +172,7 @@ class InvoiceService:
             or getattr(tenant, "contact_phone", None),
             "patient_id": patient.id,
             "patient_name": patient.name,
+            "clinic_file_number": patient.clinic_file_number,
             "patient_phone": getattr(patient, "phone", None),
             # Immutable as-of stamp derived from data, not from wall clock,
             # so reprints carry the same date.

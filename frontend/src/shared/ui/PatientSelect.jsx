@@ -4,6 +4,7 @@ import { Search, Check, ChevronDown, Plus, Loader2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useSearchPatients } from '@/hooks/usePatients';
 import { normalizeSearchDigits } from '@/api/patients';
+import { resolveExpectedClinicFileNumber } from '@/utils/patientIdentity';
 
 function isSearchableQuery(rawQuery) {
     const normalized = normalizeSearchDigits(String(rawQuery || '').trim());
@@ -13,7 +14,9 @@ function isSearchableQuery(rawQuery) {
 }
 
 function formatFileLabel(patient, unassignedLabel) {
-    const fileNum = patient?.clinic_file_number ?? patient?.file_number;
+    const fileNum = patient && Object.prototype.hasOwnProperty.call(patient, 'clinic_file_number')
+        ? patient.clinic_file_number
+        : patient?.file_number;
     return fileNum !== null && fileNum !== undefined && fileNum !== '' ? `#${fileNum}` : unassignedLabel;
 }
 
@@ -96,10 +99,7 @@ export default function PatientSelect({
     const handleSelect = (patient) => {
         setVerifiedPatient(patient || null);
         setQuery('');
-        const rawFile = patient?.clinic_file_number ?? patient?.file_number;
-        const expectedFile = patient
-            ? (rawFile !== null && rawFile !== undefined && rawFile !== '' ? rawFile : 'unassigned')
-            : undefined;
+        const expectedFile = resolveExpectedClinicFileNumber(patient);
         onChange?.({
             target: {
                 value: patient?.id ?? '',

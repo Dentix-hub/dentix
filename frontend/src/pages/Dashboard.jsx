@@ -24,6 +24,7 @@ import { usePermissions } from '@/auth/usePermissions';
 import { useTenantStore } from '@/store/tenant.store';
 import { Card, Button, Badge, Modal, PageHeader, toast, AdvancedTable } from '@/shared/ui';
 import DashboardQuickActions from '@/features/dashboard/DashboardQuickActions';
+import PatientPositionCard from '@/features/dashboard/PatientPositionCard';
 import OnboardingChecklistWidget from '@/features/onboarding/components/OnboardingChecklistWidget';
 import LateLabWorkBadge, { UpcomingLabAlertsPanel } from '@/features/lab/LateLabWorkBadge';
 import ParkedRevenueCard from '@/features/mining/ParkedRevenueCard';
@@ -46,6 +47,7 @@ import {
     resolveTodaySectionState,
 } from '@/features/dashboard/dashboardDataState';
 import PatientModal from '@/features/patients/modals/PatientModal.jsx';
+import { msUntilNextClinicMidnight } from '@/utils/dateTime';
 
 const RevenueChart = lazy(() => import('@/features/dashboard/DashboardCharts').then(module => ({ default: module.RevenueChart })));
 const StatusChart = lazy(() => import('@/features/dashboard/DashboardCharts').then(module => ({ default: module.StatusChart })));
@@ -66,8 +68,10 @@ function getAppointmentStatusBadge(status, t) {
             return { variant: 'success', label: t('appointments.status.completed', 'Completed') };
         case 'In-Chair':
         case 'In Chair':
+        case 'In Progress':
             return { variant: 'info', label: t('appointments.status.in_chair', 'In-Chair') };
         case 'Waiting':
+        case 'Arrived':
             return { variant: 'warning', label: t('appointments.status.waiting', 'Waiting') };
         case 'Cancelled':
             return { variant: 'danger', label: t('appointments.status.cancelled', 'Cancelled') };
@@ -124,8 +128,14 @@ export default function Dashboard() {
     const navigate = useNavigate();
     const queryClient = useQueryClient();
     const { user } = useAuth();
-    const { canViewModule } = usePermissions();
+    const { canViewModule, hasPermission } = usePermissions();
     const canViewFinancialData = canViewModule('finance') || canViewModule('reports');
+    const isDoctorRole = String(user?.role || '').toLowerCase() === 'doctor';
+    const canViewPatientPosition =
+        canViewModule('reports')
+        || hasPermission('finance:overview:read')
+        || (Array.isArray(user?.effective_permissions) && hasPermission('financial:read'))
+        || isDoctorRole;
     const tenant = useTenantStore((state) => state.tenant);
     const { t, i18n } = useTranslation();
 
@@ -163,6 +173,23 @@ export default function Dashboard() {
         if (isStatsDataRevoked) discardDeniedData(queryClient, queryKeys.dashboardStats);
         if (isAppointmentsDataRevoked) discardDeniedData(queryClient, queryKeys.appointments);
     }, [isStatsDataRevoked, isAppointmentsDataRevoked, queryClient]);
+
+    const tenantTimezone = tenant?.timezone;
+    useEffect(() => {
+        let timerId;
+        const scheduleNextMidnight = () => {
+            const delay = msUntilNextClinicMidnight(tenantTimezone);
+            timerId = window.setTimeout(() => {
+                queryClient.invalidateQueries({ queryKey: queryKeys.dashboardStats });
+                queryClient.invalidateQueries({ queryKey: queryKeys.appointments });
+                scheduleNextMidnight();
+            }, delay);
+        };
+        scheduleNextMidnight();
+        return () => {
+            if (timerId) window.clearTimeout(timerId);
+        };
+    }, [tenantTimezone, queryClient]);
 
     const [modalOpen, setModalOpen] = useState(false);
     const [modalTitle, setModalTitle] = useState('');
@@ -219,12 +246,26 @@ export default function Dashboard() {
 
     const statsMetrics = useMemo(() => {
         if (!statsState.data) return null;
+        const grossReceivables = statsState.data.gross_receivables;
+        const patientCreditLiabilities = statsState.data.patient_credit_liabilities;
+        const netPosition = statsState.data.net_position;
+        const hasPositionMetrics =
+            Number.isFinite(grossReceivables)
+            && Number.isFinite(patientCreditLiabilities)
+            && Number.isFinite(netPosition);
         return {
             new_patients_today: statsState.data.new_patients_today,
             appointments: statsState.data.total_appointments_today,
             revenue: statsState.data.today_received,
             outstanding: statsState.data.today_outstanding,
             chartData: Array.isArray(statsState.data.revenue_chart) ? statsState.data.revenue_chart : [],
+            patientPosition: hasPositionMetrics
+                ? {
+                    grossReceivables,
+                    patientCreditLiabilities,
+                    netPosition,
+                }
+                : null,
         };
     }, [statsState.data]);
 
@@ -517,6 +558,16 @@ export default function Dashboard() {
                 )}
             </div>
 
+            {canViewPatientPosition && statsState.status !== 'loading' && statsState.status !== 'error' && statsMetrics?.patientPosition && (
+                <PatientPositionCard
+                    grossReceivables={statsMetrics.patientPosition.grossReceivables}
+                    patientCreditLiabilities={statsMetrics.patientPosition.patientCreditLiabilities}
+                    netPosition={statsMetrics.patientPosition.netPosition}
+                    canOpenAccounts={canViewModule('finance') && canViewModule('reports')}
+                    onOpenAccounts={() => navigate('/finance/patient-accounts')}
+                />
+            )}
+
             <div className="grid min-w-0 grid-cols-1 gap-5 lg:grid-cols-3 lg:gap-6">
                 <div className="min-w-0 space-y-5 lg:col-span-2 lg:space-y-6">
                     {canViewFinancialData && (
@@ -658,12 +709,14 @@ export default function Dashboard() {
                                 <Calendar className="shrink-0 text-primary-700 dark:text-primary-400" size={18} aria-hidden="true" />
                                 <span className="break-words">{t('dashboard.appointments_today')}</span>
                             </h3>
-                            <span
-                                data-testid="dashboard-today-count"
-                                className="shrink-0 rounded-control border border-primary-200 bg-primary-50 px-2.5 py-1 text-xs font-semibold text-primary-800 dark:border-primary-800/60 dark:bg-primary-950/50 dark:text-primary-300 tabular-nums"
-                            >
-                                {todayCountLabel}
-                            </span>
+                            {todayState.status !== 'loading' && (
+                                <span
+                                    data-testid="dashboard-today-count"
+                                    className="shrink-0 rounded-control border border-primary-200 bg-primary-50 px-2.5 py-1 text-xs font-semibold text-primary-800 dark:border-primary-800/60 dark:bg-primary-950/50 dark:text-primary-300 tabular-nums"
+                                >
+                                    {todayCountLabel}
+                                </span>
+                            )}
                         </div>
 
                         <div

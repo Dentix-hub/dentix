@@ -9,7 +9,7 @@ modular architecture principles.
 from contextlib import asynccontextmanager
 import os
 import logging
-from fastapi import FastAPI, Request, Depends, HTTPException
+from fastapi import FastAPI, Request, Response, Depends, HTTPException
 from sqlalchemy.orm import Session
 from sqlalchemy.ext.asyncio import AsyncSession
 from fastapi.middleware.cors import CORSMiddleware
@@ -314,116 +314,178 @@ app.add_middleware(PerfDiagnosticsMiddleware)
 app.add_middleware(ErrorLoggingMiddleware)
 
 # 6. CSRF Protection Middleware (for httpOnly cookie-based auth)
+from starlette.datastructures import Headers, MutableHeaders
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+from backend.core.config import get_rate_limit_mode
 from backend.routers.auth.login import _validate_csrf, _CSRF_COOKIE_NAME
 
-@app.middleware("http")
-async def csrf_protection_middleware(request: Request, call_next):
+_CSRF_EXEMPT_PATHS = (
+    "/api/v1/auth/token",         # Login
+    "/api/v1/auth/refresh",       # Token refresh
+    "/api/v1/auth/logout",        # Logout
+    "/api/v1/auth/login/2fa",     # 2FA login
+    "/api/v1/auth/register",      # Registration
+    "/api/v1/auth/forgot-password",
+    "/api/v1/auth/reset-password",
+    "/api/v1/auth/verify-reset-token",
+    "/health",                    # Health checks
+    "/api/v1/global-settings",    # Public settings
+    "/docs", "/redoc", "/openapi.json",  # Docs
+    "/static", "/assets",         # Static files
+)
+
+
+class CSRFProtectionMiddleware:
     """
-    CSRF protection using double-submit cookie pattern.
+    Pure ASGI CSRF protection using double-submit cookie pattern.
     Validates CSRF token on state-changing requests (POST, PUT, DELETE, PATCH).
     Exempts: GET, HEAD, OPTIONS, auth endpoints, health checks, webhooks.
     """
-    # Skip safe methods
-    if request.method in ("GET", "HEAD", "OPTIONS"):
-        return await call_next(request)
 
-    # Skip Bearer auth requests (Authorization header contains Bearer)
-    # CSRF only applies to cookie-based session auth
-    auth_header = request.headers.get("Authorization", "")
-    if auth_header.startswith("Bearer "):
-        return await call_next(request)
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        method = scope.get("method", "")
+        # Skip safe methods
+        if method in ("GET", "HEAD", "OPTIONS"):
+            await self.app(scope, receive, send)
+            return
+
+        # Skip Bearer auth requests (Authorization header contains Bearer)
+        # CSRF only applies to cookie-based session auth
+        headers = Headers(scope=scope)
+        auth_header = headers.get("authorization", "")
+        if auth_header.startswith("Bearer "):
+            await self.app(scope, receive, send)
+            return
+
+        # Skip auth endpoints (they manage their own CSRF or are entry points)
+        path = scope.get("path", "")
+        if method == "POST" and path in {
+            "/api/v1/system/logs",
+            "/api/v1/admin/system/logs",
+        }:
+            # Public, rate-limited diagnostics used before a login session exists.
+            await self.app(scope, receive, send)
+            return
+
+        if (
+            method == "POST"
+            and path.startswith("/api/v1/public/plan-share/")
+            and path.endswith("/approve")
+        ):
+            # Public patient plan-approval endpoint authenticated by high-entropy
+            # share token in path (not session cookies) and rate-limited at 10/minute.
+            await self.app(scope, receive, send)
+            return
+
+        if any(path.startswith(p) for p in _CSRF_EXEMPT_PATHS):
+            await self.app(scope, receive, send)
+            return
+
+        # Skip webhook endpoints (they have their own validation)
+        lower_path = path.lower()
+        if "webhook" in lower_path or "callback" in lower_path:
+            await self.app(scope, receive, send)
+            return
+
+        # Validate CSRF token
+        request = Request(scope)
+        if not _validate_csrf(request):
+            logger.warning(
+                f"CSRF validation failed for {method} {path} from {request.client.host if request.client else 'unknown'}"
+            )
+            await persist_handled_response_error(request, 403)
+            response = JSONResponse(
+                status_code=403,
+                content={"detail": "CSRF token validation failed. Please refresh the page and try again."},
+            )
+            await response(scope, receive, send)
+            return
+
+        await self.app(scope, receive, send)
 
 
-    # Skip auth endpoints (they manage their own CSRF or are entry points)
-    path = request.url.path
-    if request.method == "POST" and path in {
-        "/api/v1/system/logs",
-        "/api/v1/admin/system/logs",
-    }:
-        # Public, rate-limited diagnostics used before a login session exists.
-        return await call_next(request)
-
-    if (
-        request.method == "POST"
-        and path.startswith("/api/v1/public/plan-share/")
-        and path.endswith("/approve")
-    ):
-        # Public patient plan-approval endpoint authenticated by high-entropy
-        # share token in path (not session cookies) and rate-limited at 10/minute.
-        return await call_next(request)
-
-    exempt_paths = [
-        "/api/v1/auth/token",         # Login
-        "/api/v1/auth/refresh",       # Token refresh
-        "/api/v1/auth/logout",        # Logout
-        "/api/v1/auth/login/2fa",     # 2FA login
-        "/api/v1/auth/register",      # Registration
-        "/api/v1/auth/forgot-password",
-        "/api/v1/auth/reset-password",
-        "/api/v1/auth/verify-reset-token",
-        "/health",                    # Health checks
-        "/api/v1/global-settings",    # Public settings
-        "/docs", "/redoc", "/openapi.json",  # Docs
-        "/static", "/assets",         # Static files
-    ]
-    if any(path.startswith(p) for p in exempt_paths):
-        return await call_next(request)
-
-    # Skip webhook endpoints (they have their own validation)
-    if "webhook" in path.lower() or "callback" in path.lower():
-        return await call_next(request)
-
-    # Validate CSRF token
-    if not _validate_csrf(request):
-        logger.warning(f"CSRF validation failed for {request.method} {path} from {request.client.host if request.client else 'unknown'}")
-        await persist_handled_response_error(request, 403)
-        from fastapi.responses import JSONResponse
-        return JSONResponse(
-            status_code=403,
-            content={"detail": "CSRF token validation failed. Please refresh the page and try again."}
-        )
-
-    return await call_next(request)
+app.add_middleware(CSRFProtectionMiddleware)
 
 
 # --- Custom Middleware ---
-@app.middleware("http")
-async def add_process_time_header(request: Request, call_next):
-    """Track request processing time and log slow requests."""
-    start_time = time.time()
-    response = await call_next(request)
-    process_time = time.time() - start_time
-    response.headers["X-Process-Time"] = f"{process_time:.3f}"
+class ProcessTimeMiddleware:
+    """Pure ASGI middleware to track request processing time and log slow requests."""
 
-    # DIAGNOSTIC: Log 405 Method Not Allowed errors
-    # SECURITY: Never log request headers here - they carry Cookie/Authorization
-    # session credentials that must not reach production logs.
-    if response.status_code == 405:
-        logger.error(
-            f"[API_ROUTING_CONFLICT] 405 Method Not Allowed: {request.method} {request.url.path} "
-            f"| trace_id={getattr(request.state, 'trace_id', '')}"
-        )
+    def __init__(self, app: ASGIApp):
+        self.app = app
 
-    if process_time > 1.0:
-        logger.warning(
-            f"SLOW REQUEST: {request.method} {request.url.path} took {process_time:.2f}s"
-        )
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
 
-    return response
+        start_time = time.time()
+        method = scope.get("method", "")
+        path = scope.get("path", "")
+
+        async def send_wrapper(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                process_time = time.time() - start_time
+                headers = MutableHeaders(scope=message)
+                headers["X-Process-Time"] = f"{process_time:.3f}"
+
+                # DIAGNOSTIC: Log 405 Method Not Allowed errors
+                # SECURITY: Never log request headers here - they carry Cookie/Authorization
+                # session credentials that must not reach production logs.
+                if message["status"] == 405:
+                    state = scope.get("state")
+                    trace_id = state.get("trace_id", "") if isinstance(state, dict) else ""
+                    logger.error(
+                        f"[API_ROUTING_CONFLICT] 405 Method Not Allowed: {method} {path} "
+                        f"| trace_id={trace_id}"
+                    )
+
+                if process_time > 1.0:
+                    logger.warning(
+                        f"SLOW REQUEST: {method} {path} took {process_time:.2f}s"
+                    )
+
+            await send(message)
+
+        await self.app(scope, receive, send_wrapper)
 
 
-@app.middleware("http")
-async def add_correlation_id(request: Request, call_next):
-    """Add unique Trace ID to every request for debugging and log correlation."""
-    trace_id = request.headers.get("X-Trace-ID") or uuid.uuid4().hex[:12]
-    request.state.trace_id = trace_id
+app.add_middleware(ProcessTimeMiddleware)
 
-    # Inject trace_id into structured logging context
-    set_trace_id(trace_id)
 
-    response = await call_next(request)
-    response.headers["X-Trace-ID"] = trace_id
-    return response
+class CorrelationIdMiddleware:
+    """Pure ASGI middleware to add unique Trace ID to every request for debugging and log correlation."""
+
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        trace_id = Headers(scope=scope).get("x-trace-id") or uuid.uuid4().hex[:12]
+        scope.setdefault("state", {})["trace_id"] = trace_id
+
+        # Inject trace_id into structured logging context
+        set_trace_id(trace_id)
+
+        async def send_wrapper(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                MutableHeaders(scope=message)["X-Trace-ID"] = trace_id
+            await send(message)
+
+        await self.app(scope, receive, send_wrapper)
+
+
+app.add_middleware(CorrelationIdMiddleware)
 
 
 # --- Static Files ---
@@ -513,16 +575,23 @@ from backend.routers.auth.dependencies import get_current_user
 
 @app.get("/api/auth/session")
 async def get_session_direct_root(
-    current_user: models.User = Depends(get_current_user)
+    response: Response,
+    current_user: models.User = Depends(get_current_user),
+    db: AsyncSession = Depends(database.get_async_db),
 ):
     """Direct root endpoint to get current authenticated user's session details."""
     from backend.core.response import success_response
     from backend.core.permissions import resolve_user_module_access, resolve_user_permissions
+    from backend.routers.auth.login import resolve_authoritative_restore_epoch
+
+    response.headers["Cache-Control"] = "no-store"
+    restore_epoch = await resolve_authoritative_restore_epoch(db, current_user)
     return success_response(data={
         "id": current_user.id,
         "name": current_user.full_name or current_user.username,
         "role": current_user.role,
         "tenant_id": current_user.tenant_id,
+        "restore_epoch": restore_epoch,
         "effective_permissions": sorted(
             permission.value for permission in resolve_user_permissions(current_user)
         ),
@@ -653,22 +722,46 @@ async def get_global_settings(db: AsyncSession = Depends(database.get_async_db))
 
 
 # --- Observability & Metrics Protection ---
-@app.middleware("http")
-async def metrics_protection_middleware(request: Request, call_next):
-    record_rate_limit_observation(request)
-    if request.url.path == "/metrics":
-        import secrets
+class MetricsProtectionMiddleware:
+    """Pure ASGI middleware protecting /metrics and recording observe-mode rate metrics."""
 
-        if get_metrics_exposure_mode() == "off":
-            return JSONResponse(status_code=404, content={"detail": "Not Found"})
-        metrics_token = os.getenv("METRICS_SCRAPER_TOKEN", "")
-        auth_header = request.headers.get("Authorization", "")
-        supplied = auth_header.removeprefix("Bearer ") if auth_header.startswith("Bearer ") else ""
-        if not metrics_token:
-            return JSONResponse(status_code=503, content={"detail": "Metrics scraper is not configured"})
-        if not supplied or not secrets.compare_digest(supplied, metrics_token):
-            return JSONResponse(status_code=403, content={"detail": "Forbidden"})
-    return await call_next(request)
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        if get_rate_limit_mode() == "observe":
+            record_rate_limit_observation(Request(scope))
+
+        if scope.get("path", "") == "/metrics":
+            import secrets
+
+            if get_metrics_exposure_mode() == "off":
+                response = JSONResponse(status_code=404, content={"detail": "Not Found"})
+                await response(scope, receive, send)
+                return
+            metrics_token = os.getenv("METRICS_SCRAPER_TOKEN", "")
+            auth_header = Headers(scope=scope).get("authorization", "")
+            supplied = auth_header.removeprefix("Bearer ") if auth_header.startswith("Bearer ") else ""
+            if not metrics_token:
+                response = JSONResponse(
+                    status_code=503,
+                    content={"detail": "Metrics scraper is not configured"},
+                )
+                await response(scope, receive, send)
+                return
+            if not supplied or not secrets.compare_digest(supplied, metrics_token):
+                response = JSONResponse(status_code=403, content={"detail": "Forbidden"})
+                await response(scope, receive, send)
+                return
+
+        await self.app(scope, receive, send)
+
+
+app.add_middleware(MetricsProtectionMiddleware)
 
 # Workaround for compatibility issue between FastAPI >=0.110.0 and prometheus-fastapi-instrumentator.
 for route in app.routes:
@@ -688,6 +781,7 @@ app.add_middleware(
     allow_headers=[
         "Authorization",
         "Content-Type",
+        "Cache-Control",
         "X-Trace-ID",
         "Accept",
         "Idempotency-Key",

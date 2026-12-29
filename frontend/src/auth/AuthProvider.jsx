@@ -13,6 +13,7 @@ import { queryClient } from '@/lib/queryClient';
 import AuthContext from './useAuth';
 import { useTenantStore } from '@/store/tenant.store';
 import { useAuthStore } from '@/store/auth.store';
+import { resetRestoreEpochDiscovery } from '@/pwa/restoreEpoch';
 
 function pickPermissionFields(source) {
     if (!source || typeof source !== 'object') return {};
@@ -38,6 +39,7 @@ export default function AuthProvider({ children }) {
     const clearLocalSession = useCallback(() => {
         // Purge any PHI cached for print flows before the session ends.
         sessionStorage.removeItem('print_rx_data');
+        resetRestoreEpochDiscovery();
         queryClient.clear();
         clearAuth();
         useTenantStore.getState().clearTenant();
@@ -48,9 +50,29 @@ export default function AuthProvider({ children }) {
         // first render. Keep the splash screen mounted until that configuration
         // has finished loading so the dashboard cannot render against stale or
         // incomplete tenant state immediately after login.
+        resetRestoreEpochDiscovery();
         useTenantStore.getState().clearTenant();
         await useTenantStore.getState().fetchTenant();
         setUser(userData);
+        const tenantState = useTenantStore.getState();
+        const effectiveEpoch = (
+            typeof userData?.restore_epoch === 'number'
+            && Number.isInteger(userData.restore_epoch)
+            && userData.restore_epoch >= 0
+        )
+            ? userData.restore_epoch
+            : tenantState?.restoreEpoch;
+        if (
+            typeof effectiveEpoch === 'number'
+            && Number.isInteger(effectiveEpoch)
+            && effectiveEpoch >= 0
+        ) {
+            tenantState?.setRestoreEpoch?.(
+                effectiveEpoch,
+                userData?.tenant_id ?? tenantState?.tenant?.id ?? null,
+                userData?.id ?? null,
+            );
+        }
     }, [setUser]);
 
     useEffect(() => {
@@ -123,6 +145,7 @@ export default function AuthProvider({ children }) {
                 username: user.name || user.email,
                 role: user.role,
                 tenant_id: user.tenant_id,
+                ...(user.restore_epoch !== undefined ? { restore_epoch: user.restore_epoch } : {}),
                 ...pickPermissionFields(user),
             };
             await finishAuthentication(userData);
@@ -152,6 +175,7 @@ export default function AuthProvider({ children }) {
                 username: user.name || user.email,
                 role: user.role,
                 tenant_id: user.tenant_id,
+                ...(user.restore_epoch !== undefined ? { restore_epoch: user.restore_epoch } : {}),
                 ...pickPermissionFields(user),
             };
             await finishAuthentication(userData);

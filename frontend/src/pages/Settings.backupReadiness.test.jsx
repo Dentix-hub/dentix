@@ -116,4 +116,47 @@ describe('Settings page - Backup Readiness Integration', () => {
         expect(encryptedBtn).not.toBeDisabled();
         expect(encryptedBtn).not.toHaveAttribute('title');
     });
+
+    it('displays shared restore start controls enabled for both Google Drive and local restore workflows when configured and connected', async () => {
+        api.getBackupStatus.mockResolvedValue({
+            data: {
+                connected: true,
+                connection_status: 'connected',
+                account_email: 'clinic@example.com',
+                google_configured: true,
+                google_unconfigured_reason: null,
+                archive_configured: true,
+                archive_unconfigured_reason: null,
+            },
+        });
+
+        render(<Settings />);
+
+        await waitFor(() => {
+            expect(api.getBackupStatus).toHaveBeenCalled();
+        });
+
+        expect(await screen.findByTestId('restore-start-numbers-section')).toBeInTheDocument();
+        expect(screen.getByTestId('restore-patient-file-start-input')).toBeEnabled();
+        expect(screen.getByTestId('restore-payment-receipt-start-input')).toBeEnabled();
+        expect(screen.getByRole('button', { name: /backup.list_drive/i })).toBeEnabled();
+        expect(screen.getByLabelText('backup.restore_btn')).toBeEnabled();
+    });
+
+    it('disables restore start controls and restore triggers when backup status fails with 403 RBAC denial', async () => {
+        api.getBackupStatus.mockRejectedValue({
+            response: { status: 403, data: { detail: 'Forbidden' } },
+        });
+
+        render(<Settings />);
+
+        await waitFor(() => {
+            expect(api.getBackupStatus).toHaveBeenCalled();
+        });
+
+        expect(await screen.findByTestId('restore-patient-file-start-input')).toBeDisabled();
+        expect(screen.getByTestId('restore-payment-receipt-start-input')).toBeDisabled();
+        expect(screen.getByLabelText('backup.restore_btn')).toBeDisabled();
+        expect(screen.getByRole('button', { name: /backup.connect_btn/i })).toBeDisabled();
+    });
 });

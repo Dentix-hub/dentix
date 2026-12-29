@@ -1,6 +1,71 @@
 import { create } from 'zustand';
 import logger from '@/utils/logger';
-import { api } from '@/api';
+import { api } from '@/api/apiClient';
+import { reconcileRestoreEpoch } from '@/pwa/operationRecoveryStore';
+import { useAuthStore } from '@/store/auth.store';
+
+export const normalizeRestoreEpoch = (value) => (
+    typeof value === 'number' && Number.isInteger(value) && value >= 0
+        ? value
+        : null
+);
+
+let tenantStoreGeneration = 0;
+
+const normalizeIdKey = (value) => (
+    value === null || value === undefined || value === '' ? null : String(value)
+);
+
+const extractTenantId = (data) => (
+    data?.id ?? data?.tenant_id ?? data?.tenant?.id ?? data?.tenant?.tenant_id ?? null
+);
+
+const extractIncomingEpoch = (data) => (
+    normalizeRestoreEpoch(data?.restore_epoch ?? data?.tenant?.restore_epoch)
+);
+
+const readCurrentAuthIdentity = (state) => {
+    let user = null;
+    try {
+        user = typeof useAuthStore?.getState === 'function' ? useAuthStore.getState()?.user : null;
+    } catch {
+        user = null;
+    }
+    const rawUserId = user?.id ?? null;
+    const rawTenantId = state?.tenant?.id ?? state?.tenant?.tenant_id ?? user?.tenant_id ?? state?.restoreEpochTenantId ?? null;
+    return {
+        userId: normalizeIdKey(rawUserId),
+        tenantId: normalizeIdKey(rawTenantId),
+    };
+};
+
+const isStaleTenantResponse = (startGen, startIdentity, currentIdentity, responseTenantKey) => {
+    if (startGen !== tenantStoreGeneration) return true;
+    if (startIdentity.userId !== null && currentIdentity.userId !== startIdentity.userId) return true;
+    if (startIdentity.tenantId !== null && currentIdentity.tenantId !== startIdentity.tenantId) return true;
+    if (currentIdentity.tenantId !== null && responseTenantKey !== null && responseTenantKey !== currentIdentity.tenantId) {
+        return true;
+    }
+    return false;
+};
+
+const sanitizeTenantEpochFields = (tenantObj, effectiveEpoch) => {
+    if (!tenantObj || typeof tenantObj !== 'object' || normalizeRestoreEpoch(effectiveEpoch) === null) {
+        return tenantObj;
+    }
+    let next = tenantObj;
+    const topEpoch = normalizeRestoreEpoch(tenantObj.restore_epoch);
+    if (topEpoch !== null && topEpoch < effectiveEpoch) {
+        next = { ...next, restore_epoch: effectiveEpoch };
+    }
+    if (tenantObj.tenant && typeof tenantObj.tenant === 'object') {
+        const nestedEpoch = normalizeRestoreEpoch(tenantObj.tenant.restore_epoch);
+        if (nestedEpoch !== null && nestedEpoch < effectiveEpoch) {
+            next = { ...next, tenant: { ...tenantObj.tenant, restore_epoch: effectiveEpoch } };
+        }
+    }
+    return next;
+};
 
 const resolveCapability = (capabilities, canonicalKey, legacyKey) => {
     if (!capabilities || typeof capabilities !== 'object') return undefined;
@@ -16,14 +81,71 @@ const resolveCapability = (capabilities, canonicalKey, legacyKey) => {
 export const useTenantStore = create((set, get) => ({
     tenant: null,
     entitlements: null,
+    restoreEpoch: null,
+    restoreEpochTenantId: null,
     loading: false,
     error: null,
     features: {},
 
     // Actions
+    setRestoreEpoch: (epoch, tenantId = null, userId = null) => {
+        const normalized = normalizeRestoreEpoch(epoch);
+        if (normalized === null) {
+            return { accepted: false, stale: false, epoch: normalizeRestoreEpoch(get().restoreEpoch) };
+        }
+        const resolvedTenantId = tenantId ?? get().tenant?.id ?? get().tenant?.tenant_id ?? null;
+        const resolvedTenantKey = normalizeIdKey(resolvedTenantId);
+        const currentEpoch = normalizeRestoreEpoch(get().restoreEpoch);
+        const currentTenantKey = normalizeIdKey(get().restoreEpochTenantId);
+        // Tenant restore epochs are monotonically non-decreasing; reject stale delayed downgrades.
+        if (
+            resolvedTenantKey !== null
+            && currentTenantKey === resolvedTenantKey
+            && currentEpoch !== null
+            && normalized < currentEpoch
+        ) {
+            return { accepted: false, stale: true, epoch: currentEpoch };
+        }
+        set({
+            restoreEpoch: normalized,
+            restoreEpochTenantId: resolvedTenantKey,
+        });
+        reconcileRestoreEpoch(
+            normalized,
+            resolvedTenantKey !== null && userId !== null && userId !== undefined
+                ? { scope: { tenantId: resolvedTenantId, userId } }
+                : undefined,
+        );
+        return { accepted: true, stale: false, epoch: normalized };
+    },
+
     setTenant: (data) => {
         const features = deriveFeatures(data?.plan);
-        set({ tenant: data, features });
+        const incomingEpoch = extractIncomingEpoch(data);
+        const resolvedTenantId = extractTenantId(data);
+        const resolvedTenantKey = normalizeIdKey(resolvedTenantId);
+        const currentTenantKey = normalizeIdKey(get().restoreEpochTenantId ?? get().tenant?.id ?? get().tenant?.tenant_id);
+        const currentIdentity = readCurrentAuthIdentity(get());
+        const isTenantSwitch = (
+            currentTenantKey !== null
+            && resolvedTenantKey !== null
+            && currentTenantKey !== resolvedTenantKey
+        );
+
+        let effectiveEpoch = null;
+        if (incomingEpoch !== null) {
+            const result = get().setRestoreEpoch(incomingEpoch, resolvedTenantId, currentIdentity.userId);
+            effectiveEpoch = result.epoch;
+        } else if (isTenantSwitch) {
+            set({ restoreEpoch: null, restoreEpochTenantId: null });
+        } else if (resolvedTenantKey !== null && normalizeIdKey(get().restoreEpochTenantId) === resolvedTenantKey) {
+            effectiveEpoch = normalizeRestoreEpoch(get().restoreEpoch);
+        }
+
+        set({
+            tenant: sanitizeTenantEpochFields(data, effectiveEpoch),
+            features,
+        });
     },
 
     setEntitlements: (entitlementsData) => {
@@ -87,15 +209,22 @@ export const useTenantStore = create((set, get) => ({
         set({ entitlements: entitlementsData, features });
     },
 
-    clearTenant: () => set({
-        tenant: null,
-        entitlements: null,
-        loading: false,
-        error: null,
-        features: {},
-    }),
+    clearTenant: () => {
+        tenantStoreGeneration += 1;
+        set({
+            tenant: null,
+            entitlements: null,
+            restoreEpoch: null,
+            restoreEpochTenantId: null,
+            loading: false,
+            error: null,
+            features: {},
+        });
+    },
 
     fetchTenant: async () => {
+        const startGen = tenantStoreGeneration;
+        const startIdentity = readCurrentAuthIdentity(get());
         set({ loading: true, error: null });
         try {
             // Independent reads: run them together so startup latency is the
@@ -107,24 +236,41 @@ export const useTenantStore = create((set, get) => ({
             if (meResult.status === 'rejected') throw meResult.reason;
 
             const tenantData = meResult.value.data?.tenant || meResult.value.data;
+            const resolvedTenantId = extractTenantId(tenantData);
+            const responseTenantKey = normalizeIdKey(resolvedTenantId);
+            const currentIdentity = readCurrentAuthIdentity(get());
+            if (isStaleTenantResponse(startGen, startIdentity, currentIdentity, responseTenantKey)) {
+                return;
+            }
+
+            const incomingEpoch = extractIncomingEpoch(tenantData);
+            let effectiveEpoch = null;
+            if (incomingEpoch !== null) {
+                const result = get().setRestoreEpoch(incomingEpoch, resolvedTenantId, currentIdentity.userId);
+                effectiveEpoch = result.epoch;
+            } else if (responseTenantKey !== null && normalizeIdKey(get().restoreEpochTenantId) === responseTenantKey) {
+                effectiveEpoch = normalizeRestoreEpoch(get().restoreEpoch);
+            }
+            const safeTenantData = sanitizeTenantEpochFields(tenantData, effectiveEpoch);
 
             // Strict, fail-closed feature set: unknown plan NEVER grants commercial features
-            let features = deriveFeatures(tenantData?.plan);
+            const features = deriveFeatures(safeTenantData?.plan);
 
             if (entitlementsResult.status === 'fulfilled') {
                 const entRes = entitlementsResult.value;
                 const entData = entRes.data?.data || entRes.data;
                 if (entData && typeof entData === 'object') {
                     get().setEntitlements(entData);
-                    set({ tenant: tenantData, loading: false });
+                    set({ tenant: safeTenantData, loading: false });
                     return;
                 }
             } else {
                 logger.warn("[TenantStore] Entitlements endpoint unavailable or failed; maintaining strict fail-closed state:", entitlementsResult.reason);
             }
 
-            set({ tenant: tenantData, entitlements: null, features, loading: false });
+            set({ tenant: safeTenantData, entitlements: null, features, loading: false });
         } catch (err) {
+            if (startGen !== tenantStoreGeneration) return;
             logger.error("Failed to fetch tenant settings", err);
             // Snapshot error is NOT an all-access state: fail-closed with empty features
             set({ error: err, entitlements: null, features: {}, loading: false });
@@ -132,13 +278,38 @@ export const useTenantStore = create((set, get) => ({
     },
 
     updateTenant: async (data) => {
+        const startGen = tenantStoreGeneration;
+        const startIdentity = readCurrentAuthIdentity(get());
         set({ loading: true });
         try {
             const res = await api.put('/api/v1/settings/tenant', data);
-            set({ tenant: res.data, loading: false });
-            return res.data;
+            const updatedTenant = res.data;
+            const resolvedTenantId = extractTenantId(updatedTenant);
+            const responseTenantKey = normalizeIdKey(resolvedTenantId);
+            const currentIdentity = readCurrentAuthIdentity(get());
+            if (isStaleTenantResponse(startGen, startIdentity, currentIdentity, responseTenantKey)) {
+                return updatedTenant;
+            }
+
+            const incomingEpoch = extractIncomingEpoch(updatedTenant);
+            let effectiveEpoch = null;
+            if (incomingEpoch !== null) {
+                const result = get().setRestoreEpoch(incomingEpoch, resolvedTenantId, currentIdentity.userId);
+                effectiveEpoch = result.epoch;
+            } else if (responseTenantKey !== null && normalizeIdKey(get().restoreEpochTenantId) === responseTenantKey) {
+                effectiveEpoch = normalizeRestoreEpoch(get().restoreEpoch);
+            }
+            const safeUpdatedTenant = sanitizeTenantEpochFields(updatedTenant, effectiveEpoch);
+
+            set({
+                tenant: safeUpdatedTenant,
+                loading: false,
+            });
+            return safeUpdatedTenant;
         } catch (err) {
-            set({ loading: false });
+            if (startGen === tenantStoreGeneration) {
+                set({ loading: false });
+            }
             throw err;
         }
     },

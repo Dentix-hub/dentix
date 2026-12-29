@@ -84,6 +84,16 @@ class Payment(Base):
             )
         return self.patient_id
 
+    @property
+    def patient_clinic_file_number(self):
+        """Exact tenant clinic file number (None when unassigned); never falls back to patient_id."""
+        from sqlalchemy import inspect as sa_inspect
+
+        state = sa_inspect(self)
+        if "patient" not in state.unloaded and self.patient is not None:
+            return self.patient.clinic_file_number
+        return None
+
 
 class Expense(Base):
     __tablename__ = "expenses"

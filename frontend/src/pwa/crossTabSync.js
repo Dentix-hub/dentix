@@ -1,3 +1,4 @@
+import { financeKeys } from '@/features/finance/queryKeys';
 import { queryKeys } from '@/lib/queryClient';
 
 export const SYNC_CHANNEL_NAME = 'dentix:v2:sync';
@@ -8,6 +9,10 @@ const TAB_SENDER_ID = `${Date.now().toString(36)}-${Math.random().toString(36).s
 export function getInvalidationKeysForScope(scope, patientId = null) {
     if (scope === 'payment' || scope === 'finance') {
         const keys = [
+            financeKeys.receivablesRoot(),
+            financeKeys.summaryRoot(),
+            financeKeys.paymentsRoot(),
+            financeKeys.activityRoot(),
             queryKeys.allPayments,
             queryKeys.financialStats,
             queryKeys.dashboardStats,
@@ -17,7 +22,13 @@ export function getInvalidationKeysForScope(scope, patientId = null) {
         if (patientId !== null && patientId !== undefined) {
             // queryKeys.patient(id) is a prefix of patientPayments(id), so invalidating
             // it once refetches both patient details and patient payments without duplication.
-            keys.push(queryKeys.patient(patientId));
+            // Router params are strings, while API payment payloads use integers.
+            const ids = new Set([patientId, String(patientId)]);
+            if (/^[1-9]\d*$/.test(String(patientId))) ids.add(Number(patientId));
+            for (const id of ids) keys.push(queryKeys.patient(id));
+        } else if (scope === 'payment') {
+            // Void events carry the receipt ID only.
+            keys.push(['patient']);
         }
         return keys;
     }

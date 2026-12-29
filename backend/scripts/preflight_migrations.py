@@ -1417,6 +1417,322 @@ def _install_postgresql_restore_write_gates(connection) -> None:
         )
 
 
+_NUMBER_FENCE_LOCK_NS_FILE = 1346784835  # 0x50464E43 ("PFNC")
+_NUMBER_FENCE_LOCK_NS_RECEIPT = 1347571267  # 0x50524E43 ("PRNC")
+
+
+def _install_postgresql_legacy_number_writer_fences(connection) -> None:
+    """Install SECURITY INVOKER triggers fencing legacy MAX+1 number writers (T-016)."""
+    import textwrap
+
+    if connection.dialect.name != "postgresql":
+        return
+
+    set_role = os.getenv("DENTIX_MIGRATION_SET_ROLE")
+    if set_role:
+        connection.execute(text(f"SET LOCAL ROLE {_quote_ident(set_role)}"))
+
+    connection.execute(
+        text(
+            textwrap.dedent(
+                f"""
+                CREATE OR REPLACE FUNCTION public.dentix_assert_managed_number_write(
+                    p_table text,
+                    p_column text,
+                    p_kind text,
+                    p_lock_ns integer,
+                    p_tenant_id integer,
+                    p_number integer
+                ) RETURNS void
+                LANGUAGE plpgsql
+                SECURITY INVOKER
+                SET search_path = pg_catalog, public
+                AS $$
+                DECLARE
+                    v_is_super boolean := false;
+                    v_is_bypassrls boolean := false;
+                    v_counter_found boolean := false;
+                    v_counter_last_issued integer;
+                    v_any_counter_lock_held boolean := false;
+                    v_restore_tenant text;
+                    v_restore_lock_held boolean := false;
+                    v_guc_name text;
+                    v_reserved text;
+                    v_token text;
+                    v_pos integer;
+                    v_remaining text;
+                    v_counter_lock_held boolean := false;
+                BEGIN
+                    -- Guard 1: NULL legacy / NULL tenant writes are allowed.
+                    IF p_number IS NULL OR p_tenant_id IS NULL THEN
+                        RETURN;
+                    END IF;
+
+                    -- Guard 2: PostgreSQL superuser DBA/fixture seeding bypasses the fence.
+                    -- Runtime app (NOBYPASSRLS) and system (BYPASSRLS) roles are NOSUPERUSER
+                    -- and remain strictly fenced.
+                    SELECT r.rolsuper, r.rolbypassrls
+                      INTO v_is_super, v_is_bypassrls
+                      FROM pg_catalog.pg_roles r
+                     WHERE r.rolname = current_user;
+                    IF COALESCE(v_is_super, false) THEN
+                        RETURN;
+                    END IF;
+
+                    -- Guard 3: Authorized historical archive restore path holding GATE_NAMESPACE.
+                    -- Evaluated BEFORE counter lookup so fresh restores into tenants without
+                    -- a counter row yet always pass explicitly through the restore gate.
+                    v_restore_tenant := NULLIF(current_setting('dentix.number_fence_restore_tenant', true), '');
+                    IF v_restore_tenant IS NOT NULL
+                       AND v_restore_tenant = p_tenant_id::text
+                       AND p_tenant_id >= 0 THEN
+                        SELECT EXISTS (
+                            SELECT 1
+                              FROM pg_catalog.pg_locks l
+                              JOIN pg_catalog.pg_database d ON d.oid = l.database
+                             WHERE d.datname = current_database()
+                               AND l.pid = pg_backend_pid()
+                               AND l.locktype = 'advisory'
+                               AND l.classid = {RESTORE_GATE_NAMESPACE}::oid
+                               AND l.objid = p_tenant_id::oid
+                               AND l.objsubid = 2
+                               AND l.mode = 'ExclusiveLock'
+                               AND l.granted = true
+                        ) INTO v_restore_lock_held;
+                        IF v_restore_lock_held THEN
+                            RETURN;
+                        END IF;
+                    END IF;
+
+                    -- Guard 4: Lookup counter row under SECURITY INVOKER (FORCE RLS preserved).
+                    -- Runtime NOBYPASSRLS roles fail closed even when no counter row is visible
+                    -- yet, closing both uninitialized-tenant bypass and first-issuance MVCC races.
+                    -- BYPASSRLS system role may seed pre-counter fixtures ONLY when no backend
+                    -- holds an exclusive counter lock for (p_lock_ns, p_tenant_id).
+                    SELECT tnc.last_issued
+                      INTO v_counter_last_issued
+                      FROM public.tenant_number_counters tnc
+                     WHERE tnc.tenant_id = p_tenant_id
+                       AND tnc.kind = p_kind;
+                    v_counter_found := FOUND;
+
+                    IF NOT v_counter_found THEN
+                        IF COALESCE(v_is_bypassrls, false) AND p_tenant_id >= 0 THEN
+                            SELECT EXISTS (
+                                SELECT 1
+                                  FROM pg_catalog.pg_locks l
+                                  JOIN pg_catalog.pg_database d ON d.oid = l.database
+                                 WHERE d.datname = current_database()
+                                   AND l.locktype = 'advisory'
+                                   AND l.classid = p_lock_ns::oid
+                                   AND l.objid = p_tenant_id::oid
+                                   AND l.objsubid = 2
+                                   AND l.mode = 'ExclusiveLock'
+                                   AND l.granted = true
+                            ) INTO v_any_counter_lock_held;
+                            IF NOT v_any_counter_lock_held THEN
+                                RETURN;
+                            END IF;
+                        END IF;
+                    END IF;
+
+                    -- Guard 5: Authorized modern issuance via number_counter_service.reserve_next_number.
+                    IF p_kind = 'patient_file' THEN
+                        v_guc_name := 'dentix.reserved_patient_files';
+                    ELSIF p_kind = 'payment_receipt' THEN
+                        v_guc_name := 'dentix.reserved_payment_receipts';
+                    ELSE
+                        RAISE EXCEPTION
+                            'DENTIX_LEGACY_NUMBER_WRITER_FENCED: unsupported counter kind % for %.%',
+                            p_kind,
+                            p_table,
+                            p_column
+                            USING ERRCODE = 'P0001';
+                    END IF;
+
+                    IF v_counter_found AND p_number <= v_counter_last_issued AND p_tenant_id >= 0 THEN
+                        v_reserved := COALESCE(current_setting(v_guc_name, true), '');
+                        v_token := ',' || p_tenant_id::text || ':' || p_number::text || ',';
+                        v_pos := strpos(v_reserved, v_token);
+                        IF v_pos > 0 THEN
+                            SELECT EXISTS (
+                                SELECT 1
+                                  FROM pg_catalog.pg_locks l
+                                  JOIN pg_catalog.pg_database d ON d.oid = l.database
+                                 WHERE d.datname = current_database()
+                                   AND l.pid = pg_backend_pid()
+                                   AND l.locktype = 'advisory'
+                                   AND l.classid = p_lock_ns::oid
+                                   AND l.objid = p_tenant_id::oid
+                                   AND l.objsubid = 2
+                                   AND l.mode = 'ExclusiveLock'
+                                   AND l.granted = true
+                            ) INTO v_counter_lock_held;
+                            IF v_counter_lock_held THEN
+                                v_remaining := left(v_reserved, v_pos - 1) || ',' || substr(v_reserved, v_pos + char_length(v_token));
+                                IF v_remaining = ',' THEN
+                                    v_remaining := '';
+                                END IF;
+                                PERFORM set_config(v_guc_name, v_remaining, true);
+                                RETURN;
+                            END IF;
+                        END IF;
+                    END IF;
+
+                    RAISE EXCEPTION
+                        'DENTIX_LEGACY_NUMBER_WRITER_FENCED: unauthorized write to %.% (value=%, tenant_id=%, kind=%, counter_last_issued=%)',
+                        p_table,
+                        p_column,
+                        p_number,
+                        p_tenant_id,
+                        p_kind,
+                        COALESCE(v_counter_last_issued::text, 'uninitialized')
+                        USING ERRCODE = 'P0001',
+                              DETAIL = 'Legacy MAX+1 number writes are fenced for clinic file and receipt numbering.',
+                              HINT = 'Reserve numbers via number_counter_service.reserve_next_number within the same transaction.';
+                END;
+                $$
+                """
+            )
+        )
+    )
+
+    connection.execute(
+        text(
+            textwrap.dedent(
+                f"""
+                CREATE OR REPLACE FUNCTION public.dentix_fence_patient_file_number_writer()
+                RETURNS trigger
+                LANGUAGE plpgsql
+                SECURITY INVOKER
+                SET search_path = pg_catalog, public
+                AS $$
+                BEGIN
+                    IF TG_OP = 'UPDATE'
+                       AND NEW.clinic_file_number IS NOT DISTINCT FROM OLD.clinic_file_number
+                       AND NEW.tenant_id IS NOT DISTINCT FROM OLD.tenant_id THEN
+                        RETURN NEW;
+                    END IF;
+                    IF NEW.clinic_file_number IS NULL THEN
+                        IF TG_OP = 'INSERT' OR OLD.clinic_file_number IS NULL THEN
+                            RETURN NEW;
+                        END IF;
+                        IF NOT COALESCE(
+                            (SELECT r.rolsuper FROM pg_catalog.pg_roles r WHERE r.rolname = current_user),
+                            false
+                        ) THEN
+                            RAISE EXCEPTION
+                                'DENTIX_LEGACY_NUMBER_WRITER_FENCED: cannot clear immutable patients.clinic_file_number (old_value=%, tenant_id=%)',
+                                OLD.clinic_file_number,
+                                OLD.tenant_id
+                                USING ERRCODE = 'P0001',
+                                      DETAIL = 'Issued clinic file numbers are immutable and cannot be cleared to NULL.',
+                                      HINT = 'Preserve the issued number; only legacy NULL records may remain unassigned.';
+                        END IF;
+                        RETURN NEW;
+                    END IF;
+                    PERFORM public.dentix_assert_managed_number_write(
+                        'patients',
+                        'clinic_file_number',
+                        'patient_file',
+                        {_NUMBER_FENCE_LOCK_NS_FILE},
+                        NEW.tenant_id,
+                        NEW.clinic_file_number
+                    );
+                    RETURN NEW;
+                END;
+                $$
+                """
+            )
+        )
+    )
+
+    connection.execute(
+        text(
+            textwrap.dedent(
+                f"""
+                CREATE OR REPLACE FUNCTION public.dentix_fence_payment_receipt_number_writer()
+                RETURNS trigger
+                LANGUAGE plpgsql
+                SECURITY INVOKER
+                SET search_path = pg_catalog, public
+                AS $$
+                BEGIN
+                    IF TG_OP = 'UPDATE'
+                       AND NEW.receipt_number IS NOT DISTINCT FROM OLD.receipt_number
+                       AND NEW.tenant_id IS NOT DISTINCT FROM OLD.tenant_id THEN
+                        RETURN NEW;
+                    END IF;
+                    IF NEW.receipt_number IS NULL THEN
+                        IF TG_OP = 'INSERT' OR OLD.receipt_number IS NULL THEN
+                            RETURN NEW;
+                        END IF;
+                        IF NOT COALESCE(
+                            (SELECT r.rolsuper FROM pg_catalog.pg_roles r WHERE r.rolname = current_user),
+                            false
+                        ) THEN
+                            RAISE EXCEPTION
+                                'DENTIX_LEGACY_NUMBER_WRITER_FENCED: cannot clear immutable payments.receipt_number (old_value=%, tenant_id=%)',
+                                OLD.receipt_number,
+                                OLD.tenant_id
+                                USING ERRCODE = 'P0001',
+                                      DETAIL = 'Issued payment receipt numbers are immutable and cannot be cleared to NULL.',
+                                      HINT = 'Preserve the issued number; only legacy NULL records may remain unassigned.';
+                        END IF;
+                        RETURN NEW;
+                    END IF;
+                    PERFORM public.dentix_assert_managed_number_write(
+                        'payments',
+                        'receipt_number',
+                        'payment_receipt',
+                        {_NUMBER_FENCE_LOCK_NS_RECEIPT},
+                        NEW.tenant_id,
+                        NEW.receipt_number
+                    );
+                    RETURN NEW;
+                END;
+                $$
+                """
+            )
+        )
+    )
+
+    existing_tables = set(
+        connection.execute(
+            text(
+                """
+                SELECT tablename FROM pg_tables
+                WHERE schemaname = current_schema()
+                """
+            )
+        ).scalars()
+    )
+
+    if "patients" in existing_tables:
+        connection.execute(
+            text('DROP TRIGGER IF EXISTS trg_patients_fence_legacy_file_number ON "patients"')
+        )
+        connection.execute(
+            text(
+                "CREATE TRIGGER trg_patients_fence_legacy_file_number "
+                'BEFORE INSERT OR UPDATE OF tenant_id, clinic_file_number ON "patients" '
+                "FOR EACH ROW EXECUTE FUNCTION public.dentix_fence_patient_file_number_writer()"
+            )
+        )
+
+    if "payments" in existing_tables:
+        connection.execute(
+            text('DROP TRIGGER IF EXISTS trg_payments_fence_legacy_receipt_number ON "payments"')
+        )
+        connection.execute(
+            text(
+                "CREATE TRIGGER trg_payments_fence_legacy_receipt_number "
+                'BEFORE INSERT OR UPDATE OF tenant_id, receipt_number ON "payments" '
+                "FOR EACH ROW EXECUTE FUNCTION public.dentix_fence_payment_receipt_number_writer()"
+            )
+        )
+
+
 def _repair_postgresql_rls_policies(connection) -> None:
     """Remove application-controlled GUC bypass from all live PostgreSQL policies."""
     if connection.dialect.name != "postgresql":
@@ -1581,6 +1897,7 @@ def _bootstrap_fresh_database(engine, alembic_cfg) -> None:
     with engine.begin() as connection:
         _install_postgresql_rls(connection)
         _install_postgresql_restore_write_gates(connection)
+        _install_postgresql_legacy_number_writer_fences(connection)
         # Fresh metadata baselines are stamped at head, so release-policy
         # data migrations do not run here. Seed the same global default while
         # preserving decisions made before an interrupted bootstrap resumes.
@@ -2248,6 +2565,15 @@ def run_alembic_upgrade():
                     )
                     return False
 
+            number_fence_failures = _verify_postgresql_legacy_number_writer_fences(engine)
+            if number_fence_failures:
+                logger.error(
+                    "[PREFLIGHT] CRITICAL: legacy number writer fences missing on stamped database; "
+                    "refusing silent repair and failing closed before traffic: %s",
+                    number_fence_failures,
+                )
+                return False
+
         return _verify_alembic_heads(engine, alembic_cfg)
     except BaseException as exc:
         logger.error(
@@ -2679,6 +3005,76 @@ def _verify_postgresql_restore_write_gates(engine) -> list[str]:
     return failures
 
 
+def _verify_postgresql_legacy_number_writer_fences(engine) -> list[str]:
+    """Return missing legacy number writer fence functions or triggers in PostgreSQL."""
+    if engine.name != "postgresql":
+        return []
+
+    required_procs = (
+        "dentix_assert_managed_number_write",
+        "dentix_fence_patient_file_number_writer",
+        "dentix_fence_payment_receipt_number_writer",
+    )
+    required_triggers = (
+        ("patients", "trg_patients_fence_legacy_file_number"),
+        ("payments", "trg_payments_fence_legacy_receipt_number"),
+    )
+
+    failures: list[str] = []
+    with engine.connect() as connection:
+        procs = set(
+            connection.execute(
+                text(
+                    """
+                    SELECT proname FROM pg_proc p
+                    JOIN pg_namespace n ON n.oid = p.pronamespace
+                    WHERE n.nspname = current_schema()
+                      AND proname = ANY(:names)
+                    """
+                ),
+                {"names": list(required_procs)},
+            ).scalars()
+        )
+        for proc in required_procs:
+            if proc not in procs:
+                failures.append(f"function:{proc}:missing")
+
+        existing_tables = set(
+            connection.execute(
+                text(
+                    """
+                    SELECT tablename FROM pg_tables
+                    WHERE schemaname = current_schema()
+                    """
+                )
+            ).scalars()
+        )
+        present_triggers = {
+            (str(row[0]), str(row[1]))
+            for row in connection.execute(
+                text(
+                    """
+                    SELECT c.relname, t.tgname FROM pg_trigger t
+                    JOIN pg_class c ON c.oid = t.tgrelid
+                    JOIN pg_namespace n ON n.oid = c.relnamespace
+                    WHERE n.nspname = current_schema()
+                      AND NOT t.tgisinternal
+                      AND t.tgenabled <> 'D'
+                      AND t.tgname IN (
+                          'trg_patients_fence_legacy_file_number',
+                          'trg_payments_fence_legacy_receipt_number'
+                      )
+                    """
+                )
+            ).fetchall()
+        }
+        for tbl, trg in required_triggers:
+            if tbl in existing_tables and (tbl, trg) not in present_triggers:
+                failures.append(f"trigger:{tbl}:{trg}:missing")
+
+    return failures
+
+
 APPEND_ONLY_AUDIT_TABLES = frozenset(
     {
         "state_transitions_audit",
@@ -2901,6 +3297,14 @@ def run_migration_health_check():
             logger.error(
                 "[PREFLIGHT] CRITICAL: restore write gates missing: %s",
                 gate_failures,
+            )
+            return False
+
+        number_fence_failures = _verify_postgresql_legacy_number_writer_fences(engine)
+        if number_fence_failures:
+            logger.error(
+                "[PREFLIGHT] CRITICAL: legacy number writer fences missing: %s",
+                number_fence_failures,
             )
             return False
 

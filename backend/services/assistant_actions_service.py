@@ -53,6 +53,12 @@ from backend.ai.privacy.scrubber import normalize_digits
 from backend.ai.tools.definitions import APPROVED_CATALOG_TOOL_NAMES
 from backend.ai.tools.registry import tool_registry
 from backend.auth import SECRET_KEY
+from backend.core.client_contract import (
+    MAX_IDEMPOTENCY_KEY_LEN,
+    MIN_IDEMPOTENCY_KEY_LEN,
+    REQUIRED_FINANCIAL_CONTRACT_VERSION,
+    is_v2_financial_contract_enforced,
+)
 from backend.core.money import (
     format_canonical_money,
     format_canonical_nonnegative_money,
@@ -158,6 +164,114 @@ BLOCKING_NOTE_WARNINGS: frozenset[str] = frozenset(
     }
 )
 PAYMENT_TOOL_NAME = "create_payment"
+
+
+def _raise_ai_v2_426(reason: str) -> None:
+    raise HTTPException(
+        status_code=426,
+        detail={
+            "code": "client_upgrade_required",
+            "message": (
+                "Client must upgrade to financial write contract v2 with verified "
+                "idempotency key and authoritative restore epoch."
+            ),
+            "reason": reason,
+            "required_contract_version": REQUIRED_FINANCIAL_CONTRACT_VERSION,
+            "operation": "ai_action.create_payment",
+        },
+    )
+
+
+def enforce_v2_ai_financial_confirm_contract(
+    *,
+    tool_name: str,
+    client_contract_version: Optional[str],
+    header_idempotency_key: Optional[str],
+    body_idempotency_key: str,
+    expected_restore_epoch: Optional[int],
+    enforce_http_v2_contract: bool = False,
+) -> None:
+    """Enforce v2 contract + restore epoch on financial AI confirmations before replay/mutation."""
+    if tool_name != PAYMENT_TOOL_NAME:
+        return
+    if not is_v2_financial_contract_enforced():
+        return
+    # Distinguish genuinely internal non-HTTP callers via explicit server context
+    # (`enforce_http_v2_contract=False`), never by absence of client headers on HTTP.
+    if not enforce_http_v2_contract and client_contract_version is None:
+        return
+
+    raw_version = str(client_contract_version or "").strip()
+    if not raw_version:
+        _raise_ai_v2_426("missing_client_contract_version")
+    try:
+        parsed_version = int(raw_version)
+    except ValueError:
+        _raise_ai_v2_426("invalid_client_contract_version")
+        return
+    if parsed_version < REQUIRED_FINANCIAL_CONTRACT_VERSION:
+        _raise_ai_v2_426("obsolete_client_contract_version")
+
+    clean_hdr = str(header_idempotency_key or "").strip()
+    if (
+        not clean_hdr
+        or len(clean_hdr) < MIN_IDEMPOTENCY_KEY_LEN
+        or len(clean_hdr) > MAX_IDEMPOTENCY_KEY_LEN
+        or any(ch.isspace() for ch in clean_hdr)
+    ):
+        _raise_ai_v2_426("missing_or_invalid_idempotency_key")
+    if clean_hdr != body_idempotency_key:
+        raise HTTPException(
+            status_code=409,
+            detail="Conflicting idempotency key between header and body.",
+        )
+
+    if expected_restore_epoch is None:
+        _raise_ai_v2_426("missing_restore_epoch")
+
+
+def _validate_recorded_ai_payment_epoch(
+    refs: Optional[Dict[str, Any]],
+    *,
+    current_epoch: int,
+    require_recorded_epoch: bool = False,
+) -> Optional[tuple[int, Dict[str, Any]]]:
+    """Return ``(status_code, detail)`` if recorded financial receipt epoch is missing, invalid, or stale."""
+    if not isinstance(refs, dict) or "restore_epoch" not in refs or refs.get("restore_epoch") is None:
+        if require_recorded_epoch:
+            return (
+                503,
+                {
+                    "code": "restore_epoch_unknown",
+                    "message": "Stored action confirmation has no verified restore epoch; reconcile before retrying.",
+                },
+            )
+        return None
+    recorded_epoch = refs.get("restore_epoch")
+    if not (
+        isinstance(recorded_epoch, int)
+        and not isinstance(recorded_epoch, bool)
+        and recorded_epoch >= 0
+    ):
+        return (
+            503,
+            {
+                "code": "restore_epoch_unknown",
+                "message": "Stored action confirmation has an unknown or invalid restore epoch; reconcile before retrying.",
+            },
+        )
+    if int(recorded_epoch) != int(current_epoch):
+        return (
+            409,
+            {
+                "code": "restore_epoch_mismatch",
+                "message": (
+                    f"Action execution belongs to stale restore epoch {recorded_epoch} "
+                    f"(current epoch {current_epoch}); reconcile before retrying."
+                ),
+            },
+        )
+    return None
 BLOCKING_PAYMENT_WARNINGS: frozenset[str] = frozenset(
     {
         "patient_required",
@@ -501,10 +615,14 @@ async def find_authorized_patient_duplicate_candidates(
             if "duplicate_candidate_review" not in warnings:
                 warnings.append("duplicate_candidate_review")
 
+        clinic_file_num = (
+            int(row.clinic_file_number) if row.clinic_file_number is not None else None
+        )
         candidates.append(
             {
                 "id": int(row.id),
-                "file_number": int(row.id),
+                "clinic_file_number": clinic_file_num,
+                "file_number": clinic_file_num,
                 "name": str(row.name or ""),
                 "match_type": match_type,
             }
@@ -4434,6 +4552,9 @@ class AssistantActionsService:
         *,
         header_idempotency_key: Optional[str] = None,
         trace_id: Optional[str] = None,
+        expected_restore_epoch: Optional[int] = None,
+        client_contract_version: Optional[str] = None,
+        enforce_http_v2_contract: bool = False,
     ) -> ActionConfirmResult:
         """Validate server-bound confirmation and return a controlled T021 local outcome (no writes)."""
         _ = trace_id
@@ -4445,12 +4566,46 @@ class AssistantActionsService:
                 status_code=409, detail="Conflicting idempotency key between header and body."
             )
 
+        from backend.services.financial_intent_service import (
+            FinancialIntentError,
+            FinancialIntentService,
+        )
+
+        try:
+            current_epoch = await FinancialIntentService.verify_restore_gate_and_epoch(
+                self.db,
+                tenant_id=self.tenant_id,
+                expected_restore_epoch=expected_restore_epoch,
+            )
+        except FinancialIntentError as exc:
+            await self.db.rollback()
+            raise HTTPException(
+                status_code=exc.status_code,
+                detail=exc.to_detail(),
+            ) from exc
+
         cipher = _require_cipher()
         conv_id, action_id, _ = await self._discover_action_identity(action_or_draft_id)
         conv, action_drafts = await self._lock_conversation_and_drafts(
             conversation_id=conv_id, action_id=action_id, for_update=True
         )
         latest = action_drafts[0]
+        target_draft_for_contract = next(
+            (d for d in action_drafts if int(d.version) == int(payload.version)),
+            latest,
+        )
+        try:
+            enforce_v2_ai_financial_confirm_contract(
+                tool_name=target_draft_for_contract.tool_name,
+                client_contract_version=client_contract_version,
+                header_idempotency_key=header_idempotency_key,
+                body_idempotency_key=payload.idempotency_key,
+                expected_restore_epoch=expected_restore_epoch,
+                enforce_http_v2_contract=enforce_http_v2_contract,
+            )
+        except HTTPException:
+            await self.db.rollback()
+            raise
 
         from backend.services.assistant_action_executor import (
             PRODUCTION_ACTION_WRITER_REGISTRY,
@@ -4488,6 +4643,9 @@ class AssistantActionsService:
                 payload,
                 header_idempotency_key=header_idempotency_key,
                 trace_id=trace_id,
+                expected_restore_epoch=expected_restore_epoch,
+                client_contract_version=client_contract_version,
+                enforce_http_v2_contract=enforce_http_v2_contract,
             )
 
         run_client_req_id = _normalize_action_run_id(payload.idempotency_key)
@@ -4532,6 +4690,21 @@ class AssistantActionsService:
                 (d for d in action_drafts if int(d.version) == int(payload.version)),
                 latest,
             )
+            if target_row.tool_name == PAYMENT_TOOL_NAME:
+                require_recorded_epoch = bool(
+                    is_v2_financial_contract_enforced()
+                    and (enforce_http_v2_contract or expected_restore_epoch is not None)
+                )
+                epoch_err = _validate_recorded_ai_payment_epoch(
+                    existing_run.execution_receipt_refs
+                    if isinstance(existing_run.execution_receipt_refs, dict)
+                    else None,
+                    current_epoch=current_epoch,
+                    require_recorded_epoch=require_recorded_epoch,
+                )
+                if epoch_err is not None:
+                    await self.db.rollback()
+                    raise HTTPException(status_code=epoch_err[0], detail=epoch_err[1])
             try:
                 replay_params = read_assistant_draft_parameters(target_row, cipher=cipher)
             except (EncryptionError, DecryptionError) as exc:
@@ -4603,6 +4776,8 @@ class AssistantActionsService:
             "saved": False,
             "executed": False,
         }
+        if validated_draft.tool_name == PAYMENT_TOOL_NAME:
+            receipt_refs["restore_epoch"] = int(current_epoch)
         if validated_draft.patient_id is not None:
             receipt_refs["patient_scope_digest"] = AIQuotaService.patient_scope_digest(
                 self.tenant_id, int(validated_draft.patient_id)

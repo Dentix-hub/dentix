@@ -86,7 +86,14 @@ export default function PatientStatementDrawer({
             <div data-testid="patient-statement-panel" className="space-y-6">
                 <div className="space-y-1.5 border-b border-border pb-4">
                     <span className="block text-xs font-mono tabular-nums font-bold text-text-secondary">
-                        #{resolvedPatient?.file_number || resolvedPatient?.patient_id || resolvedId || '—'}
+                        {(() => {
+                            const rawFile = resolvedPatient && Object.prototype.hasOwnProperty.call(resolvedPatient, 'clinic_file_number')
+                                ? resolvedPatient.clinic_file_number
+                                : resolvedPatient?.file_number;
+                            return rawFile !== null && rawFile !== undefined && rawFile !== ''
+                                ? `#${rawFile}`
+                                : t('patients.unassigned_file', 'غير مخصص');
+                        })()}
                     </span>
                     {resolvedPatient?.patient_phone && (
                         <span className="flex items-center gap-1 text-xs font-mono tabular-nums text-text-secondary" dir="ltr">

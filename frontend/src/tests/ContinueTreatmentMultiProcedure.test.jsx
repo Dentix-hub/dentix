@@ -99,6 +99,7 @@ vi.mock('@/hooks/usePatientDetails', () => ({
     useDeleteClinicalAttachmentLink: () => ({ mutateAsync: vi.fn(), isPending: false }),
     usePatientCareSessions: () => ({ data: [], isLoading: false, refetch: vi.fn() }),
     useCreatePayment: () => ({ mutate: vi.fn() }),
+    useVoidPayment: () => ({ mutateAsync: vi.fn() }),
     useDeletePayment: () => ({ mutate: vi.fn() }),
     useTenantFeatures: () => ({
         data: [{ feature_key: 'clinical_vnext_native_writes', is_enabled: true }],

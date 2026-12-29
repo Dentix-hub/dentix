@@ -15,6 +15,7 @@ from backend.ai.clinical_note_semantics import (
 )
 from backend.ai.policy.execution_policy import policy_engine
 from backend.core.money import as_decimal
+from backend.utils.audit_logger import log_admin_action
 from backend.utils.patient_search_normalization import (
     escaped_like_pattern,
     normalize_patient_name_for_search,
@@ -24,6 +25,18 @@ from backend.utils.patient_search_normalization import (
 DOCTOR_ELIGIBLE_ROLES = {"doctor", "admin", "super_admin"}
 CLINICAL_PATIENT_FIELDS = frozenset({"medical_history", "notes"})
 CLINICAL_PATIENT_EDITOR_ROLES = frozenset({"doctor", "admin", "super_admin"})
+
+
+class PatientVersionRequiredError(Exception):
+    """Raised when a protected patient update omits version or sends null."""
+
+    code = "patient_version_required"
+
+
+class PatientVersionInvalidError(Exception):
+    """Raised when a protected patient update supplies an invalid version."""
+
+    code = "patient_version_invalid"
 
 
 class PatientVersionConflictError(Exception):
@@ -374,14 +387,48 @@ class PatientService:
             await _db.flush()
         return new_patient
 
-    async def update_patient(self, patient_id: int, updates: schemas.PatientUpdate, db: AsyncSession = None, tenant_id: int = None, updater_role: str = "doctor") -> models.Patient:
+    async def update_patient(
+        self,
+        patient_id: int,
+        updates: schemas.PatientUpdate,
+        db: AsyncSession = None,
+        tenant_id: int = None,
+        updater_role: str = "doctor",
+        *,
+        actor_user: Optional[models.User] = None,
+    ) -> models.Patient:
         _db = db or self.db
-        _tid = tenant_id or self.tenant_id
+        _tid = tenant_id if tenant_id is not None else self.tenant_id
         if not _db:
             raise ValueError("DB Session required")
+        if _tid is None:
+            raise ValueError("Tenant ID required")
+
         policy = policy_engine.get_policy("update_patient")
         if not policy_engine.check_permission("update_patient", updater_role):
             raise PermissionError(f"Role '{updater_role}' cannot update patients.")
+
+        allowed_fields = policy.allowed_fields if policy and policy.allowed_fields else []
+        update_data = updates.model_dump(exclude_unset=True)
+        expected_version = update_data.pop("version", None)
+        normalized_role = str(updater_role or "").strip().lower()
+        if normalized_role not in CLINICAL_PATIENT_EDITOR_ROLES:
+            restricted = sorted(CLINICAL_PATIENT_FIELDS.intersection(update_data))
+            if restricted:
+                raise PermissionError(
+                    f"Clinical patient field(s) {restricted} can only be edited by clinical staff."
+                )
+        for field in update_data:
+            if allowed_fields and field not in allowed_fields:
+                raise PermissionError(f"Field '{field}' is protected/read-only for this action.")
+
+        if expected_version is None:
+            raise PatientVersionRequiredError(
+                "Patient version is required to update this record. Reload and review before saving."
+            )
+        if isinstance(expected_version, bool) or not isinstance(expected_version, int) or expected_version < 1:
+            raise PatientVersionInvalidError("Patient version must be a positive integer.")
+
         bind = getattr(_db, "bind", None)
         if bind is None and hasattr(_db, "get_bind"):
             try:
@@ -392,7 +439,7 @@ class PatientService:
             isinstance(_db, AsyncSession)
             and getattr(getattr(bind, "dialect", None), "name", None) == "postgresql"
         )
-        if is_pg and "notes" in updates.model_fields_set and _tid is not None:
+        if is_pg and "notes" in update_data and _tid is not None:
             lock_key = f"{int(_tid)}:patient_notes:{int(patient_id)}"
             await _db.execute(
                 text("SELECT pg_advisory_xact_lock(hashtextextended(:lock_key, 0))"),
@@ -410,48 +457,35 @@ class PatientService:
         if not patient:
             raise ValueError("Patient not found.")
 
-        allowed_fields = policy.allowed_fields if policy and policy.allowed_fields else []
-        update_data = updates.model_dump(exclude_unset=True)
-        expected_version = update_data.pop("version", None)
-        normalized_role = str(updater_role or "").strip().lower()
-        if normalized_role not in CLINICAL_PATIENT_EDITOR_ROLES:
-            restricted = sorted(CLINICAL_PATIENT_FIELDS.intersection(update_data))
-            if restricted:
-                raise PermissionError(
-                    f"Clinical patient field(s) {restricted} can only be edited by clinical staff."
-                )
-        for field in update_data:
-            if allowed_fields and field not in allowed_fields:
-                raise PermissionError(f"Field '{field}' is protected/read-only for this action.")
-
         current_ver = patient.version if isinstance(getattr(patient, "version", None), int) else 1
-        if expected_version is not None and int(expected_version) != current_ver:
+        if int(expected_version) != current_ver:
             raise PatientVersionConflictError(
                 "Patient record was modified by another user. Reload and review before saving.",
                 current_version=current_ver,
             )
 
+        derived_fields: dict = {}
         if "name" in update_data:
-            patient.name_search_normalized = normalize_patient_name_for_search(update_data["name"])
+            derived_fields["name_search_normalized"] = normalize_patient_name_for_search(update_data["name"])
         if "phone" in update_data:
-            patient.phone_search_hash = patient_phone_search_hash(update_data["phone"])
+            derived_fields["phone_search_hash"] = patient_phone_search_hash(update_data["phone"])
 
         now = datetime.now(timezone.utc).replace(tzinfo=None)
         if "date_of_birth" in update_data:
             exact_dob = update_data["date_of_birth"]
             if exact_dob:
                 update_data["age"] = _calculate_age(exact_dob)
-                patient.date_of_birth_precision = "exact"
-                patient.age_recorded_at = now
+                derived_fields["date_of_birth_precision"] = "exact"
+                derived_fields["age_recorded_at"] = now
             else:
-                patient.date_of_birth_precision = None
+                derived_fields["date_of_birth_precision"] = None
                 if "age" in update_data and update_data["age"] is not None:
-                    patient.age_recorded_at = now
+                    derived_fields["age_recorded_at"] = now
         elif "age" in update_data and update_data["age"] is not None:
             if patient.date_of_birth and patient.date_of_birth_precision == "exact":
                 update_data["age"] = _calculate_age(patient.date_of_birth)
             else:
-                patient.age_recorded_at = now
+                derived_fields["age_recorded_at"] = now
 
         if (
             "notes" in update_data
@@ -485,11 +519,29 @@ class PatientService:
             if changed:
                 update_data["notes"] = merged_notes
 
+        for field, value in derived_fields.items():
+            setattr(patient, field, value)
         for field, value in update_data.items():
             setattr(patient, field, value)
         if update_data:
             patient.version = current_ver + 1
+            if actor_user is not None and _is_real_async_session(_db):
+                changed_field_names = ", ".join(sorted(update_data.keys()))
+                log_admin_action(
+                    db=_db,
+                    admin_user=actor_user,
+                    action="update",
+                    entity_type="patient",
+                    entity_id=patient_id,
+                    tenant_id=_tid,
+                    details=f"Updated patient fields: {changed_field_names} (v{current_ver}->{current_ver + 1})",
+                )
         await _db.commit()
+        if is_pg and _tid is not None:
+            await _db.execute(
+                text("SELECT set_config('rls.tenant_id', :tid, true)"),
+                {"tid": str(int(_tid))},
+            )
         await _db.refresh(patient)
         return patient
 

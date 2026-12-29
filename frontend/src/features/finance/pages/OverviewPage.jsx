@@ -4,6 +4,7 @@ import { exportFinanceSummary } from '@/api/financials';
 import { useFinanceOverview } from '../overview/hooks/useFinanceOverview';
 import { useFinancePermissions } from '../useFinancePermissions';
 import HeadlineMetrics from '../overview/components/HeadlineMetrics';
+import AccrualSummarySection from '../overview/components/AccrualSummarySection';
 import ObligationsSection from '../overview/components/ObligationsSection';
 import FinancialTrendChart from '../overview/components/FinancialTrendChart';
 import RecentActivityPreview from '../overview/components/RecentActivityPreview';
@@ -31,6 +32,8 @@ export default function OverviewPage() {
         doctorDuesTotal,
         staffDuesTotal,
         labDebtTotal,
+        accrualView,
+        cashView,
         timeline,
         recentActivity,
         isLoading,
@@ -92,6 +95,12 @@ export default function OverviewPage() {
                 totalDeductions={totalDeductions}
                 netResult={netResult}
                 totalCreditBalance={totalCreditBalance}
+                isLoading={isLoading}
+            />
+
+            <AccrualSummarySection
+                accrualView={accrualView}
+                cashView={cashView}
                 isLoading={isLoading}
             />
 

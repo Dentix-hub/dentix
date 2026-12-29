@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
     beginUnresolvedOperation,
     getUnresolvedOperation,
+    listFencedOperations,
     listUnresolvedOperations,
     markOperationResolved,
     reconcileRestoreEpoch,
@@ -81,7 +82,7 @@ describe('PR-10 operationRecoveryStore (T-030)', () => {
         expect(getUnresolvedOperation('op-disconnect-1')).toBeNull();
     });
 
-    it('clears unresolved ref on terminal 4xx validation error and invalidates stale restore epochs', async () => {
+    it('clears unresolved ref on terminal 4xx validation error and fences (never deletes) stale restore epochs', async () => {
         const err422 = new Error('Bad payload');
         err422.response = { status: 422 };
         await expect(
@@ -89,6 +90,7 @@ describe('PR-10 operationRecoveryStore (T-030)', () => {
                 operation: 'payment.create',
                 operationId: 'op-422',
                 targetId: 7,
+                restoreEpoch: 0,
                 requestFn: async () => {
                     throw err422;
                 },
@@ -96,7 +98,7 @@ describe('PR-10 operationRecoveryStore (T-030)', () => {
         ).rejects.toThrow('Bad payload');
         expect(getUnresolvedOperation('op-422')).toBeNull();
 
-        beginUnresolvedOperation({
+        const staleRef = beginUnresolvedOperation({
             operationId: 'stale-epoch-op',
             operation: 'payment.create',
             targetId: 9,
@@ -105,6 +107,12 @@ describe('PR-10 operationRecoveryStore (T-030)', () => {
         expect(listUnresolvedOperations()).toHaveLength(1);
         expect(reconcileRestoreEpoch(2)).toBe(1);
         expect(listUnresolvedOperations()).toHaveLength(0);
+        // Preserved as fenced for manual review (never silently deleted).
+        const fenced = listFencedOperations();
+        expect(fenced).toHaveLength(1);
+        expect(fenced[0].idempotencyKey).toBe(staleRef.idempotencyKey);
+        expect(fenced[0].restoreEpoch).toBe(1);
+        expect(fenced[0].fencedByEpoch).toBe(2);
 
         beginUnresolvedOperation({
             operationId: 'manual-resolve',

@@ -1212,6 +1212,25 @@ class TreatmentService:
             movements_by_material=consumed_movements_map if not skip_stock else {},
         )
 
+        # 6.55. Post completion-bound commission (models 1 & 2) atomically inside this tx.
+        if (
+            isinstance(self.db, AsyncSession)
+            and created_treatment.doctor_id is not None
+            and (created_treatment.status or "Done").strip().lower() in {"done", "completed"}
+        ):
+            from backend.services.commission_service import CommissionService
+
+            completion_date = (
+                created_treatment.date.date()
+                if isinstance(created_treatment.date, datetime)
+                else date.today()
+            )
+            await CommissionService(self.db, self.tenant_id).post_completion_commission(
+                created_treatment.id,
+                completion_date,
+                commit=False,
+            )
+
         # 6.6. Log admin action (must be before commit so AuditLog row is committed)
         log_admin_action(
             db=self.db,
@@ -1585,6 +1604,24 @@ class TreatmentService:
                         status_code=422, detail="تعذر حفظ طلب المعمل، تحقق من بيانات المعمل والدفعة"
                     ) from exc
 
+            if (
+                isinstance(self.db, AsyncSession)
+                and created_t.doctor_id is not None
+                and (created_t.status or "Done").strip().lower() in {"done", "completed"}
+            ):
+                from backend.services.commission_service import CommissionService
+
+                completion_date = (
+                    created_t.date.date()
+                    if isinstance(created_t.date, datetime)
+                    else date.today()
+                )
+                await CommissionService(self.db, self.tenant_id).post_completion_commission(
+                    created_t.id,
+                    completion_date,
+                    commit=False,
+                )
+
             await self.db.commit()
             invalidate_dashboard_cache(self.tenant_id)
 
@@ -1720,6 +1757,26 @@ class TreatmentService:
                 raise HTTPException(
                     status_code=422, detail="تعذر حفظ طلب المعمل، تحقق من بيانات المعمل والدفعة"
                 ) from exc
+
+        if isinstance(self.db, AsyncSession):
+            from backend.services.commission_service import CommissionService
+
+            comm_svc = CommissionService(self.db, self.tenant_id)
+            for created_t in created_treatments:
+                if (
+                    created_t.doctor_id is not None
+                    and (created_t.status or "Done").strip().lower() in {"done", "completed"}
+                ):
+                    completion_date = (
+                        created_t.date.date()
+                        if isinstance(created_t.date, datetime)
+                        else date.today()
+                    )
+                    await comm_svc.post_completion_commission(
+                        created_t.id,
+                        completion_date,
+                        commit=False,
+                    )
 
         await self.db.commit()
         invalidate_dashboard_cache(self.tenant_id)
@@ -1920,7 +1977,15 @@ class TreatmentService:
             else:
                 logger.info("[TREATMENT] Skipping stock validation on update (skip_stock_check=True)")
 
-        # 3. Update treatment (deferred commit)
+        # 3. Lock patient first (canonical order: Patient -> Treatment -> PaymentAllocation),
+        #    then update treatment (deferred commit).
+        if isinstance(self.db, AsyncSession) and treatment_data.patient_id is not None:
+            from backend.services.billing_service import lock_patients_in_order
+
+            await lock_patients_in_order(
+                self.db, self.tenant_id, [int(treatment_data.patient_id)]
+            )
+
         updated_treatment = await crud.billing.update_treatment(
             self.db, treatment_id, treatment_data, self.tenant_id, commit=False
         )
@@ -1999,6 +2064,32 @@ class TreatmentService:
                 "Skipping shadow clinical work item update for treatment %s due to error: %s",
                 treatment_id, exc, exc_info=True
             )
+
+        # 4.65. Reconcile payment allocations & completion postings after treatment correction.
+        if isinstance(self.db, AsyncSession) and updated_treatment is not None:
+            from backend.services.commission_service import CommissionService
+
+            comm_svc = CommissionService(self.db, self.tenant_id)
+            event_date = await comm_svc._clinic_today()
+            await comm_svc.reconcile_treatment_correction(
+                updated_treatment,
+                event_date=event_date,
+                commit=False,
+            )
+            if (
+                updated_treatment.doctor_id is not None
+                and (updated_treatment.status or "Done").strip().lower() in {"done", "completed"}
+            ):
+                completion_date = (
+                    updated_treatment.date.date()
+                    if isinstance(updated_treatment.date, datetime)
+                    else event_date
+                )
+                await comm_svc.post_completion_commission(
+                    updated_treatment.id,
+                    completion_date,
+                    commit=False,
+                )
 
         # 5. Commit transaction
         await self.db.commit()
@@ -2153,6 +2244,42 @@ class TreatmentService:
                         commit=False,
                     )
 
+        # 0.75. Reverse active commission allocations & completion postings BEFORE deleting
+        #       TreatmentMaterialUsage so cost-first models (4/5) see accurate historical costs.
+        preserve_for_commission_history = False
+        if isinstance(self.db, AsyncSession) and treatment is not None:
+            from backend.models.commission import DoctorCommissionPosting, PaymentAllocation
+            from backend.services.commission_service import CommissionService
+
+            comm_svc = CommissionService(self.db, self.tenant_id)
+            await comm_svc.reconcile_treatment_correction(
+                treatment,
+                event_date=await comm_svc._clinic_today(),
+                force_zero=True,
+                commit=False,
+            )
+            has_alloc = (
+                await self.db.execute(
+                    select(PaymentAllocation.id)
+                    .where(
+                        PaymentAllocation.tenant_id == self.tenant_id,
+                        PaymentAllocation.treatment_id == treatment_id,
+                    )
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            has_posting = (
+                await self.db.execute(
+                    select(DoctorCommissionPosting.id)
+                    .where(
+                        DoctorCommissionPosting.tenant_id == self.tenant_id,
+                        DoctorCommissionPosting.treatment_id == treatment_id,
+                    )
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            preserve_for_commission_history = (has_alloc is not None or has_posting is not None)
+
         # 1. Reverse stock movements for this treatment
         for reference in (f"TREATMENT:{treatment_id}", f"TREATMENT_MATERIALS:{treatment_id}"):
             await inventory_service.reverse_stock_by_reference(
@@ -2181,7 +2308,32 @@ class TreatmentService:
             tenant_id=self.tenant_id,
         )
 
-        # 3. Delete treatment
+        # 3. Delete treatment — preserve historical commission/allocation rows via soft-delete.
+        if preserve_for_commission_history and treatment is not None:
+            from backend.utils.tenant_time import utc_now_naive
+
+            treatment.is_deleted = True
+            treatment.deleted_at = utc_now_naive()
+            if commit:
+                await self.db.commit()
+                invalidate_dashboard_cache(self.tenant_id)
+                reloaded_tx = (
+                    await self.db.execute(
+                        select(models.Treatment)
+                        .where(
+                            models.Treatment.id == treatment.id,
+                            models.Treatment.tenant_id == self.tenant_id,
+                        )
+                        .options(selectinload(models.Treatment.treatment_sessions))
+                    )
+                ).scalars().first()
+                if reloaded_tx is not None:
+                    treatment = reloaded_tx
+            else:
+                await self.db.flush()
+                await self.db.refresh(treatment, attribute_names=["treatment_sessions"])
+            return treatment
+
         if not commit:
             if treatment:
                 await self.db.delete(treatment)

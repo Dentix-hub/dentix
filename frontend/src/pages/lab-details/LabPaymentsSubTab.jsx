@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { Plus } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/shared/ui';
+import FencedOperationNotice from '@/shared/ui/FencedOperationNotice';
 
 function translatePaymentMethod(method, t) {
     switch (method) {
@@ -33,6 +34,9 @@ const LabPaymentsSubTab = ({
     getOrderRemaining,
     handleOpenAllocateModal,
     handleDeallocate,
+    fencedOperations = [],
+    fencedConfirmed = false,
+    onFencedConfirmChange,
     t,
 }) => {
     const { i18n } = useTranslation();
@@ -122,6 +126,11 @@ const LabPaymentsSubTab = ({
                         </select>
                     </div>
 
+                    <FencedOperationNotice
+                        fencedOperations={fencedOperations}
+                        confirmed={fencedConfirmed}
+                        onConfirmChange={onFencedConfirmChange}
+                    />
                     <div className="mb-3 grid grid-cols-1 gap-3 md:grid-cols-3">
                         <div>
                             <label htmlFor="lab-payment-amount" className="mb-1 block text-xs font-bold text-text-secondary">{t('labs.details.payments.form.amount')}</label>
@@ -161,7 +170,13 @@ const LabPaymentsSubTab = ({
                             />
                         </div>
                     </div>
-                    <Button type="submit" variant="primary" size="sm" className="w-full">
+                    <Button
+                        type="submit"
+                        variant="primary"
+                        size="sm"
+                        disabled={fencedOperations.length > 0 && !fencedConfirmed}
+                        className="w-full"
+                    >
                         {t('labs.details.payments.form.submit')}
                     </Button>
                 </form>

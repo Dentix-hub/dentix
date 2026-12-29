@@ -14,8 +14,8 @@ from decimal import Decimal
 from typing import Any, Dict, Optional
 import uuid
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from sqlalchemy.orm import Session, selectinload
 
 from backend import models
@@ -24,7 +24,15 @@ from backend.core.money import as_decimal, quantize_money
 from backend.models.ai_accounting import ReservationStatus
 from backend.services.ai_quota_service import AIQuotaService
 from backend.services.entitlement_service import EntitlementService
-from backend.services.financial_intent_service import FinancialIntentService
+from backend.services.financial_intent_service import (
+    FinancialIntentError,
+    FinancialIntentService,
+    raise_reconciliation_missing,
+    require_exact_money_match,
+    require_optional_money_match,
+    require_optional_positive_int_match,
+    require_positive_int_ref,
+)
 from backend.services.patient_identity_service import (
     resolve_patient_by_file_number,
     verify_patient_identity,
@@ -61,6 +69,7 @@ class PaymentDraftRecord:
     status: str = "pending_confirmation"  # pending_confirmation | confirmed | cancelled
     payment_id: Optional[int] = None
     confirm_count: int = 0
+    restore_epoch: Optional[int] = None
     created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
 
 
@@ -146,6 +155,80 @@ class AIDraftWorkflowService:
                 )
             )
 
+    async def _snapshot_epoch_and_patient(
+        self,
+        raw_file_number: str | int,
+    ) -> tuple[int, Optional[int], Optional[int]]:
+        """Acquire shared restore gate, read authoritative epoch, and resolve patient.
+
+        Uses a short, independently owned transaction on PostgreSQL so the borrowed
+        ``self.db`` transaction (including caller-owned Core SQL DML, flushed ORM
+        changes, locks, and loaded ORM instances) is never committed or rolled back
+        and no ``GATE_NAMESPACE`` ShareLock lingers after proposal returns.
+        """
+        bind = self.db.bind
+        is_pg_engine = (
+            isinstance(bind, AsyncEngine)
+            and getattr(getattr(bind, "dialect", None), "name", "") == "postgresql"
+        )
+        if is_pg_engine:
+            rls_ctx = getattr(self.db, "_context", None)
+            if rls_ctx is not None and hasattr(rls_ctx, "tenant_id"):
+                rls_tid = rls_ctx.tenant_id
+            else:
+                rls_tid = self.tenant_id
+            rls_tid_str = "" if rls_tid is None else str(int(rls_tid))
+            async with AsyncSession(
+                bind=bind,
+                expire_on_commit=False,
+                autoflush=False,
+            ) as snap_db:
+                try:
+                    await snap_db.execute(
+                        text(
+                            "SELECT set_config('rls.bypass_rls', 'false', true), "
+                            "set_config('rls.tenant_id', :tid, true)"
+                        ),
+                        {"tid": rls_tid_str},
+                    )
+                    authoritative_epoch = (
+                        await FinancialIntentService.verify_restore_gate_and_epoch(
+                            snap_db,
+                            tenant_id=self.tenant_id,
+                        )
+                    )
+                    patient = await resolve_patient_by_file_number(
+                        snap_db,
+                        self.tenant_id,
+                        raw_file_number,
+                    )
+                    if patient is None:
+                        return authoritative_epoch, None, None
+                    return (
+                        authoritative_epoch,
+                        int(patient.id),
+                        int(patient.clinic_file_number),
+                    )
+                finally:
+                    await snap_db.rollback()
+
+        authoritative_epoch = await FinancialIntentService.verify_restore_gate_and_epoch(
+            self.db,
+            tenant_id=self.tenant_id,
+        )
+        patient = await resolve_patient_by_file_number(
+            self.db,
+            self.tenant_id,
+            raw_file_number,
+        )
+        if patient is None:
+            return authoritative_epoch, None, None
+        return (
+            authoritative_epoch,
+            int(patient.id),
+            int(patient.clinic_file_number),
+        )
+
     async def propose_payment_draft(
         self,
         *,
@@ -191,24 +274,26 @@ class AIDraftWorkflowService:
             tenant_id=self.tenant_id,
         )
 
-        # Step 4: resolve patient strictly by normalized clinic_file_number (e.g. "٢٠٠" -> 200).
-        patient = await resolve_patient_by_file_number(
-            self.db,
-            self.tenant_id,
-            gw_out["raw_file_number"],
+        # Step 4: acquire shared restore gate & read authoritative epoch BEFORE
+        # resolving the patient so draft.restore_epoch matches the patient snapshot.
+        # No advisory lock is held during the gateway call in Step 3, and the
+        # borrowed caller transaction (self.db) is never committed or rolled back.
+        authoritative_epoch, patient_id, expected_file_number = (
+            await self._snapshot_epoch_and_patient(gw_out["raw_file_number"])
         )
-        if patient is None:
+        if patient_id is None:
             raise DraftWorkflowError(404, f"Patient not found for file number {raw_file_number!r}.")
 
         draft = PaymentDraftRecord(
             draft_id=str(uuid.uuid4()),
             tenant_id=self.tenant_id,
             actor_id=actor.id,
-            patient_id=patient.id,
-            expected_clinic_file_number=int(patient.clinic_file_number),
+            patient_id=patient_id,
+            expected_clinic_file_number=expected_file_number,
             amount=quantize_money(as_decimal(gw_out["amount"])),
             notes=gw_out["notes"],
             reservation_id=reservation.reservation_id,
+            restore_epoch=authoritative_epoch,
         )
         self._drafts[draft.draft_id] = draft
         return draft
@@ -246,21 +331,11 @@ class AIDraftWorkflowService:
         *,
         actor: models.User,
         idempotency_key: str,
+        expected_restore_epoch: Optional[int] = None,
     ) -> Dict[str, Any]:
         draft = self.get_draft(draft_id)
         if draft.status == "cancelled":
             raise DraftWorkflowError(409, "Cannot confirm a cancelled draft.")
-
-        # Always re-verify patient identity against live DB before writing money.
-        patient = await verify_patient_identity(
-            self.db,
-            self.tenant_id,
-            draft.patient_id,
-            expected_clinic_file_number=draft.expected_clinic_file_number,
-            require_explicit=True,
-        )
-        if patient.is_deleted:
-            raise DraftWorkflowError(404, "Target patient no longer exists.")
 
         payload = {
             "draft_id": draft.draft_id,
@@ -269,41 +344,129 @@ class AIDraftWorkflowService:
             "amount": str(draft.amount),
             "notes": draft.notes,
         }
-        resolution = await FinancialIntentService.reserve_or_replay(
-            self.db,
-            tenant_id=self.tenant_id,
-            actor_id=actor.id,
-            operation="ai_payment_draft.confirm",
-            target_id=draft.patient_id,
-            idempotency_key=idempotency_key,
-            payload=payload,
-        )
+        try:
+            # Acquire GATE_NAMESPACE SH and read authoritative current_epoch first.
+            # Never let a caller-supplied expected_restore_epoch override draft.restore_epoch:
+            # BOTH the captured draft epoch (when set) AND caller epoch (when provided)
+            # must equal the authoritative DB epoch.
+            current_epoch = await FinancialIntentService.verify_restore_gate_and_epoch(
+                self.db,
+                tenant_id=self.tenant_id,
+                expected_restore_epoch=draft.restore_epoch,
+            )
+            if expected_restore_epoch is not None:
+                await FinancialIntentService.verify_restore_gate_and_epoch(
+                    self.db,
+                    tenant_id=self.tenant_id,
+                    expected_restore_epoch=expected_restore_epoch,
+                )
+            resolution = await FinancialIntentService.reserve_or_replay(
+                self.db,
+                tenant_id=self.tenant_id,
+                actor_id=actor.id,
+                operation="ai_payment_draft.confirm",
+                target_id=draft.patient_id,
+                idempotency_key=idempotency_key,
+                payload=payload,
+                expected_restore_epoch=current_epoch,
+            )
+        except FinancialIntentError:
+            await self.db.rollback()
+            raise
         if resolution.replayed:
+            try:
+                pay_id = require_positive_int_ref(
+                    resolution.result_ref,
+                    "payment_id",
+                    operation="ai_payment_draft.confirm",
+                )
+                require_optional_positive_int_match(
+                    resolution.result_ref,
+                    "patient_id",
+                    draft.patient_id,
+                    operation="ai_payment_draft.confirm",
+                )
+                orig = (
+                    await self.db.execute(
+                        select(models.Payment).where(
+                            models.Payment.id == pay_id,
+                            models.Payment.tenant_id == self.tenant_id,
+                            models.Payment.patient_id == draft.patient_id,
+                        )
+                    )
+                ).scalars().first()
+                if orig is None:
+                    raise_reconciliation_missing("ai_payment_draft.confirm")
+                require_exact_money_match(
+                    draft.amount,
+                    orig.amount,
+                    operation="ai_payment_draft.confirm",
+                )
+                expected_notes = draft.notes or f"AI draft {draft.draft_id}"
+                if (
+                    orig.doctor_id != actor.id
+                    or (orig.payment_method or "").strip().lower() != "cash"
+                    or orig.notes != expected_notes
+                ):
+                    raise_reconciliation_missing("ai_payment_draft.confirm")
+                require_optional_positive_int_match(
+                    resolution.result_ref,
+                    "receipt_number",
+                    orig.receipt_number,
+                    operation="ai_payment_draft.confirm",
+                )
+                require_optional_money_match(
+                    resolution.result_ref,
+                    "amount",
+                    orig.amount,
+                    operation="ai_payment_draft.confirm",
+                )
+            except Exception:
+                await self.db.rollback()
+                raise
             return {
                 "executed_once": True,
                 "replayed": True,
-                "payment_id": resolution.result_ref.get("payment_id"),
-                "patient_id": draft.patient_id,
-                "amount": str(draft.amount),
+                "payment_id": orig.id,
+                "patient_id": orig.patient_id,
+                "amount": str(orig.amount),
             }
 
-        payment = models.Payment(
-            tenant_id=self.tenant_id,
-            patient_id=draft.patient_id,
-            doctor_id=actor.id,
-            amount=draft.amount,
-            date=datetime.now(timezone.utc).replace(tzinfo=None),
-            payment_method="cash",
-            notes=draft.notes or f"AI draft {draft.draft_id}",
-        )
-        self.db.add(payment)
-        await self.db.flush()
-        await FinancialIntentService.complete_intent(
-            self.db,
-            resolution.intent,
-            {"payment_id": payment.id, "patient_id": draft.patient_id},
-        )
-        await self.db.commit()
+        try:
+            # Always re-verify patient identity against live DB before writing money.
+            patient = await verify_patient_identity(
+                self.db,
+                self.tenant_id,
+                draft.patient_id,
+                expected_clinic_file_number=draft.expected_clinic_file_number,
+                require_explicit=True,
+            )
+            if patient.is_deleted:
+                raise DraftWorkflowError(404, "Target patient no longer exists.")
+
+            payment = models.Payment(
+                tenant_id=self.tenant_id,
+                patient_id=draft.patient_id,
+                doctor_id=actor.id,
+                amount=draft.amount,
+                date=datetime.now(timezone.utc).replace(tzinfo=None),
+                payment_method="cash",
+                notes=draft.notes or f"AI draft {draft.draft_id}",
+            )
+            from backend.services.payment_period import require_open_payment_period
+
+            await require_open_payment_period(self.db, self.tenant_id, payment.date)
+            self.db.add(payment)
+            await self.db.flush()
+            await FinancialIntentService.complete_intent(
+                self.db,
+                resolution.intent,
+                {"payment_id": payment.id, "patient_id": draft.patient_id},
+            )
+            await self.db.commit()
+        except Exception:
+            await self.db.rollback()
+            raise
         await self.db.refresh(payment)
 
         draft.status = "confirmed"

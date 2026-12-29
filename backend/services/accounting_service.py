@@ -15,9 +15,10 @@ from __future__ import annotations
 from calendar import monthrange
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy import case, func, or_, select
+from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend import models
@@ -34,6 +35,10 @@ from backend.services.patient_account_adjustment_service import (
     query_adjustment_summary_totals,
     query_doctor_general_discounts,
 )
+from backend.services.patient_identity_service import (
+    build_patient_account_filter_clauses,
+    parse_clinic_file_number_filter,
+)
 from backend.services.tenant_time_service import get_tenant_timezone
 from backend.utils.audit_logger import log_admin_action
 from backend.utils.tenant_time import (
@@ -49,6 +54,107 @@ PAYROLL_ELIGIBLE_ROLES: tuple[str, ...] = (
     "accountant",
     "manager",
 )
+
+
+def _iter_year_months(local_start: date, local_end: date) -> list[str]:
+    """Return inclusive ``YYYY-MM`` month labels covering ``[local_start, local_end]``."""
+    months: list[str] = []
+    year, month = local_start.year, local_start.month
+    end_ym = (local_end.year, local_end.month)
+    while (year, month) <= end_ym:
+        months.append(f"{year:04d}-{month:02d}")
+        if month == 12:
+            year += 1
+            month = 1
+        else:
+            month += 1
+    return months
+
+
+async def get_closed_period_payment_windows(
+    db: AsyncSession,
+    tenant_id: int,
+    *,
+    timezone_name: str,
+    local_start: date,
+    local_end: date,
+) -> list[tuple[datetime, datetime, datetime]]:
+    """Return ``(month_utc_start, month_utc_end_exclusive, closed_at)`` for closed locks in range."""
+    months = _iter_year_months(local_start, local_end)
+    if not months:
+        return []
+    locks = (
+        await db.execute(
+            select(
+                models.CommissionPeriodLock.period_month,
+                models.CommissionPeriodLock.closed_at,
+            ).where(
+                models.CommissionPeriodLock.tenant_id == tenant_id,
+                models.CommissionPeriodLock.is_closed.is_(True),
+                models.CommissionPeriodLock.period_month.in_(months),
+            )
+        )
+    ).all()
+    windows: list[tuple[datetime, datetime, datetime]] = []
+    for period_month, closed_at in locks:
+        if not period_month or closed_at is None:
+            continue
+        try:
+            year_str, month_str = str(period_month).split("-", 1)
+            year, month = int(year_str), int(month_str)
+            first_day = date(year, month, 1)
+            last_day = date(year, month, monthrange(year, month)[1])
+        except (TypeError, ValueError):
+            continue
+        month_utc_start, _ = tenant_day_utc_bounds_naive(
+            timezone_name,
+            local_date=first_day,
+        )
+        _, month_utc_end_exclusive = tenant_day_utc_bounds_naive(
+            timezone_name,
+            local_date=last_day,
+        )
+        windows.append((month_utc_start, month_utc_end_exclusive, closed_at))
+    return windows
+
+
+async def build_period_active_payment_predicate(
+    db: AsyncSession,
+    tenant_id: int,
+    *,
+    timezone_name: str,
+    local_start: date,
+    local_end: date,
+):
+    """Preserve closed-period as-of payments while excluding open-period voids.
+
+    Payments voided *after* a period's ``CommissionPeriodLock.closed_at`` remain
+    counted inside that closed month's historical as-of view. Payments voided
+    *before or at* period close, open-period voids, and legacy voided rows with
+    ``voided_at IS NULL`` are excluded.
+    """
+    windows = await get_closed_period_payment_windows(
+        db,
+        tenant_id,
+        timezone_name=timezone_name,
+        local_start=local_start,
+        local_end=local_end,
+    )
+    if not windows:
+        return models.Payment.is_voided.is_(False)
+    return or_(
+        models.Payment.is_voided.is_(False),
+        *[
+            and_(
+                models.Payment.is_voided.is_(True),
+                models.Payment.date >= month_utc_start,
+                models.Payment.date < month_utc_end_exclusive,
+                models.Payment.voided_at.isnot(None),
+                models.Payment.voided_at > closed_at,
+            )
+            for month_utc_start, month_utc_end_exclusive, closed_at in windows
+        ],
+    )
 
 
 class _NumericSafeUserProxy:
@@ -338,28 +444,41 @@ class AccountingService:
         end: datetime,
         patient_id: Optional[int] = None,
     ) -> float:
+        local_start, local_end = await self._local_dates_for_range(start, end)
+        timezone_name = await get_tenant_timezone(self.db, self.tenant_id)
+        active_payment_predicate = await build_period_active_payment_predicate(
+            self.db,
+            self.tenant_id,
+            timezone_name=timezone_name,
+            local_start=local_start,
+            local_end=local_end,
+        )
         start, end = await self._normalize_utc_range(start, end)
         stmt = (
             select(func.sum(models.Payment.amount))
             .join(models.Patient, models.Payment.patient_id == models.Patient.id)
             .where(
                 models.Patient.tenant_id == self.tenant_id,
-                models.Patient.is_deleted == False,  # noqa: E712
-                models.Payment.is_voided.is_(False),
+                active_payment_predicate,
                 models.Payment.date >= start,
                 models.Payment.date <= end,
             )
         )
         if patient_id:
-            stmt = stmt.where(models.Payment.patient_id == patient_id)
+            stmt = stmt.where(
+                models.Patient.is_deleted == False,  # noqa: E712
+                models.Payment.patient_id == patient_id,
+            )
         adj = await query_adjustment_summary_totals(
             self.db,
             self.tenant_id,
             patient_id=patient_id,
             start=start,
             end=end,
+            include_archived_patients=(patient_id is None),
         )
-        return float((await self.db.execute(stmt)).scalar() or 0.0) + float(adj["cash_delta"])
+        delta = adj["external_cash_delta"] if patient_id is None else adj["cash_delta"]
+        return float(quantize_money(as_decimal((await self.db.execute(stmt)).scalar()) + delta))
 
     async def get_total_expenses(self, start: datetime, end: datetime) -> float:
         start_date, end_date = await self._local_dates_for_range(start, end)
@@ -424,7 +543,80 @@ class AccountingService:
             )
         return float((await self.db.execute(stmt)).scalar() or 0.0)
 
+    async def _posted_commissions(self, start, end, patient_id):
+        """Read signed entitlements without recalculating historical policy rates."""
+        first, last = await self._local_dates_for_range(start, end)
+        policy = models.DoctorCompensationPolicy
+        posting = models.DoctorCommissionPosting
+        rows = await self.db.execute(
+            select(policy.doctor_id, policy.effective_from, policy.effective_to).where(
+                policy.tenant_id == self.tenant_id,
+                policy.effective_from <= last,
+                or_(policy.effective_to.is_(None), policy.effective_to >= first),
+            ).order_by(policy.doctor_id, policy.effective_from)
+        )
+        coverage = defaultdict(list)
+        for doctor, lower, upper in rows:
+            coverage[doctor].append((max(first, lower), min(last, upper or last)))
+
+        query = select(
+            posting.doctor_id, posting.posting_period, posting.basis_date, posting.delta_amount,
+        ).where(
+            posting.tenant_id == self.tenant_id,
+            posting.status == "posted",
+            posting.model != "fixed_salary",
+            posting.posting_period.between(first.strftime("%Y-%m"), last.strftime("%Y-%m")),
+        )
+        if patient_id is not None:
+            query = query.join(models.Treatment, and_(
+                models.Treatment.id == posting.treatment_id,
+                models.Treatment.tenant_id == self.tenant_id,
+            )).where(models.Treatment.patient_id == patient_id)
+
+        totals = dict.fromkeys(coverage, Decimal("0"))
+        for doctor, month, basis, delta in await self.db.execute(query):
+            # A correction forwarded out of a locked month belongs to the
+            # open posting period. Never move it back to the original month.
+            if basis.strftime("%Y-%m") == month:
+                if not first <= basis <= last:
+                    continue
+            elif not first <= date.fromisoformat(month + "-01") <= last:
+                continue
+            totals[doctor] = totals.get(doctor, Decimal("0")) + as_decimal(delta)
+
+        # Preserve the old computation only for dates outside explicit policies.
+        # Group identical gaps across providers to avoid repeating the same query.
+        gaps = defaultdict(set)
+        for doctor, intervals in coverage.items():
+            cursor = first
+            for lower, upper in intervals:
+                if lower > cursor:
+                    gaps[(cursor, lower - timedelta(days=1))].add(doctor)
+                cursor = max(cursor, upper + timedelta(days=1))
+            if cursor <= last:
+                gaps[(cursor, last)].add(doctor)
+        for (lower, upper), doctors in gaps.items():
+            bounds = self.parse_date_range(lower.isoformat(), upper.isoformat())
+            for row in await self._legacy_doctor_analytics(*bounds, patient_id):
+                if row["doctor_id"] in doctors:
+                    totals[row["doctor_id"]] += as_decimal(row["commission_amount"])
+        return totals
+
     async def get_doctor_revenue_analytics(
+        self, start: datetime, end: datetime, patient_id: Optional[int] = None,
+    ) -> List[Dict[str, Any]]:
+        totals = await self._posted_commissions(start, end, patient_id)
+        rows = await self._legacy_doctor_analytics(start, end, patient_id)
+        for row in rows:
+            doctor = row["doctor_id"]
+            if doctor in totals:
+                amount = quantize_money(totals[doctor])
+                row["commission_source"] = "postings"
+                row["commission_amount"] = float(amount)
+                row["total_due"] = float(quantize_money(amount + as_decimal(row["fixed_salary_period"])))
+        return rows
+
+    async def _legacy_doctor_analytics(
         self,
         start: datetime,
         end: datetime,
@@ -478,6 +670,17 @@ class AccountingService:
             doctor_patient_net[doctor_id][pat_id] = value
             patient_total_net[pat_id] += value
 
+        local_start, local_end = await self._local_dates_for_range(
+            original_start, original_end
+        )
+        timezone_name = await get_tenant_timezone(self.db, self.tenant_id)
+        active_payment_predicate = await build_period_active_payment_predicate(
+            self.db,
+            self.tenant_id,
+            timezone_name=timezone_name,
+            local_start=local_start,
+            local_end=local_end,
+        )
         payment_stmt = (
             select(
                 models.Payment.doctor_id,
@@ -488,7 +691,7 @@ class AccountingService:
             .where(
                 models.Patient.tenant_id == self.tenant_id,
                 models.Patient.is_deleted == False,  # noqa: E712
-                models.Payment.is_voided.is_(False),
+                active_payment_predicate,
                 models.Payment.date >= start,
                 models.Payment.date <= end,
             )
@@ -614,13 +817,14 @@ class AccountingService:
                 "commission_base": r["commission_base"],
                 "commission_percent": r["commission_percent"],
                 "commission_amount": r["commission_amount"],
+                "commission_source": r.get("commission_source", "legacy"),
                 "fixed_salary": r["fixed_salary"],
                 "fixed_salary_period": r["fixed_salary_period"],
                 "total_due": r["total_due"],
             }
             for r in rows
         ]
-        return details, round(sum(float(r["total_due"]) for r in rows), 2)
+        return details, float(quantize_money(sum((as_decimal(r["total_due"]) for r in rows), Decimal("0"))))
 
     async def get_doctor_details_data(
         self,
@@ -731,6 +935,7 @@ class AccountingService:
             ),
             "commission_base": commission_base,
             "commission_amount": commission_amount,
+            "commission_source": stat.get("commission_source", "legacy") if stat else "legacy",
             "total_due": total_due,
             "treatments": [
                 {
@@ -1047,7 +1252,8 @@ class AccountingService:
                 for p in emp_payments
             ]
 
-            latest_payment = payments_history[-1] if payments_history else None
+            active_payments = [p for p in payments_history if not p["is_reversed"]]
+            latest_payment = active_payments[-1] if active_payments else None
             row = {
                 "id": emp.id,
                 "username": emp.username,
@@ -1104,6 +1310,8 @@ class AccountingService:
         overtime: float = 0.0,
         *,
         now_utc: Optional[datetime] = None,
+        commit: bool = True,
+        defer_post_commit_effects: bool = False,
     ) -> Dict[str, Any]:
         """Record a salary payment with clinic-local hire checks, variable fees, and separated adjustment caps."""
         try:
@@ -1226,57 +1434,81 @@ class AccountingService:
         )
         self.db.add(payment)
 
-        log_admin_action(
-            self.db,
-            current_user,
-            "create",
-            "salary_payment",
-            target_user_id=user_id,
-            new_value={
-                "month": month,
-                "amount": amount,
-                "allowances": allowances,
-                "bonuses": bonuses,
-                "deductions": deductions,
-                "overtime": overtime,
-                "net_amount": net_amount,
-                "is_partial": is_partial_actual,
-                "notes": notes,
-            },
-        )
-        await self.db.commit()
-        await self.db.refresh(payment)
+        try:
+            await self.db.flush()
+            log_admin_action(
+                self.db,
+                current_user,
+                "create",
+                "salary_payment",
+                tenant_id=self.tenant_id,
+                mandatory=True,
+                entity_id=payment.id,
+                target_user_id=user_id,
+                new_value={
+                    "month": month,
+                    "amount": amount,
+                    "allowances": allowances,
+                    "bonuses": bonuses,
+                    "deductions": deductions,
+                    "overtime": overtime,
+                    "net_amount": net_amount,
+                    "is_partial": is_partial_actual,
+                    "notes": notes,
+                },
+            )
+            await self.db.flush()
+        except Exception:
+            if commit:
+                await self.db.rollback()
+            raise
+        if commit:
+            await self.db.commit()
+            await self.db.refresh(payment)
+            if not defer_post_commit_effects:
+                invalidate_dashboard_cache(self.tenant_id)
+        else:
+            await self.db.refresh(payment)
         return {"success": True, "payment_id": payment.id}
 
     async def remove_salary_payment(self, payment_id: int, current_user: models.User) -> bool:
-        """Delete a salary payment and automatically allow recalculation."""
-        stmt = select(models.SalaryPayment).where(
-            models.SalaryPayment.id == payment_id,
-            models.SalaryPayment.tenant_id == self.tenant_id,
-        )
-        payment = (await self.db.execute(stmt)).scalar_one_or_none()
-        if not payment:
-            return False
+        """Physical deletion of salary payments is disabled; use reverse_salary_payment."""
+        from backend.core.financial_containment import SalaryPaymentDeletionBlockedError
 
-        log_admin_action(
-            self.db,
-            current_user,
-            "delete",
-            "salary_payment",
-            entity_id=payment_id,
-            target_user_id=payment.user_id,
-            old_value={"month": payment.month, "amount": payment.amount},
-        )
+        raise SalaryPaymentDeletionBlockedError()
 
-        await self.db.delete(payment)
-        await self.db.commit()
-        return True
+    @staticmethod
+    def serialize_reversed_salary_payment(payment: models.SalaryPayment) -> Dict[str, Any]:
+        return {
+            "success": True,
+            "payment": {
+                "id": payment.id,
+                "user_id": payment.user_id,
+                "month": payment.month,
+                "amount": float(payment.amount or 0.0),
+                "allowances": float(payment.allowances or 0.0),
+                "bonuses": float(payment.bonuses or 0.0),
+                "deductions": float(payment.deductions or 0.0),
+                "overtime": float(payment.overtime or 0.0),
+                "net_amount": float(payment.net_amount or 0.0),
+                "is_reversed": bool(payment.is_reversed),
+                "reversed_at": (
+                    payment.reversed_at.isoformat()
+                    if hasattr(payment.reversed_at, "isoformat")
+                    else payment.reversed_at
+                ),
+                "reversal_reason": payment.reversal_reason,
+            },
+        }
 
     async def reverse_salary_payment(
         self,
         payment_id: int,
         reason: Optional[str],
         current_user: models.User,
+        *,
+        commit: bool = True,
+        defer_post_commit_effects: bool = False,
     ) -> Dict[str, Any]:
         """Mark a salary payment reversed without deleting its history.
 
@@ -1327,44 +1559,36 @@ class AccountingService:
         payment.reversed_at = datetime.now(timezone.utc).replace(tzinfo=None)
         payment.reversal_reason = reason
 
-        log_admin_action(
-            self.db,
-            current_user,
-            "reverse",
-            "salary_payment",
-            entity_id=payment.id,
-            target_user_id=payment.user_id,
-            old_value=old_value,
-            new_value={
-                "is_reversed": True,
-                "reversed_at": payment.reversed_at.isoformat(),
-                "reversal_reason": reason,
-            },
-        )
-        await self.db.commit()
-        await self.db.refresh(payment)
-        invalidate_dashboard_cache(self.tenant_id)
-        return {
-            "success": True,
-            "payment": {
-                "id": payment.id,
-                "user_id": payment.user_id,
-                "month": payment.month,
-                "amount": float(payment.amount or 0.0),
-                "allowances": float(payment.allowances or 0.0),
-                "bonuses": float(payment.bonuses or 0.0),
-                "deductions": float(payment.deductions or 0.0),
-                "overtime": float(payment.overtime or 0.0),
-                "net_amount": float(payment.net_amount or 0.0),
-                "is_reversed": bool(payment.is_reversed),
-                "reversed_at": (
-                    payment.reversed_at.isoformat()
-                    if hasattr(payment.reversed_at, "isoformat")
-                    else payment.reversed_at
-                ),
-                "reversal_reason": payment.reversal_reason,
-            },
-        }
+        try:
+            log_admin_action(
+                self.db,
+                current_user,
+                "reverse",
+                "salary_payment",
+                tenant_id=self.tenant_id,
+                mandatory=True,
+                entity_id=payment.id,
+                target_user_id=payment.user_id,
+                old_value=old_value,
+                new_value={
+                    "is_reversed": True,
+                    "reversed_at": payment.reversed_at.isoformat(),
+                    "reversal_reason": reason,
+                },
+            )
+            await self.db.flush()
+        except Exception:
+            if commit:
+                await self.db.rollback()
+            raise
+        if commit:
+            await self.db.commit()
+            await self.db.refresh(payment)
+            if not defer_post_commit_effects:
+                invalidate_dashboard_cache(self.tenant_id)
+        else:
+            await self.db.refresh(payment)
+        return self.serialize_reversed_salary_payment(payment)
 
     async def update_employee_hire_date(
         self, user_id: int, hire_date_str: str, current_user: models.User
@@ -1398,6 +1622,7 @@ class AccountingService:
     async def get_patients_report(
         self,
         patient_id: Optional[int] = None,
+        file_number: Optional[int | str] = None,
         search: Optional[str] = None,
         outstanding_only: bool = False,
         start: Optional[datetime] = None,
@@ -1406,9 +1631,21 @@ class AccountingService:
         limit: int = 50,
     ) -> Dict[str, Any]:
         """Get patients financial report with Patient-owned tenant scope."""
+        parsed_file_number = parse_clinic_file_number_filter(file_number)
+
+        period_active_payment_predicate = None
         if start and end:
+            local_start, local_end = await self._local_dates_for_range(start, end)
+            timezone_name = await get_tenant_timezone(self.db, self.tenant_id)
+            period_active_payment_predicate = await build_period_active_payment_predicate(
+                self.db,
+                self.tenant_id,
+                timezone_name=timezone_name,
+                local_start=local_start,
+                local_end=local_end,
+            )
             normalized_start, normalized_end = await self._normalize_utc_range(start, end)
-            if not patient_id and not outstanding_only:
+            if not patient_id and parsed_file_number is None and not outstanding_only:
                 activity = (
                     select(models.Patient.id)
                     .where(
@@ -1424,7 +1661,7 @@ class AccountingService:
                             ),
                             models.Patient.id.in_(
                                 select(models.Payment.patient_id).where(
-                                    models.Payment.is_voided.is_(False),
+                                    period_active_payment_predicate,
                                     models.Payment.date >= normalized_start,
                                     models.Payment.date <= normalized_end,
                                 )
@@ -1457,6 +1694,8 @@ class AccountingService:
         ]
         if patient_id:
             patient_scope_filters.append(models.Patient.id == patient_id)
+        if parsed_file_number is not None:
+            patient_scope_filters.append(models.Patient.clinic_file_number == parsed_file_number)
 
         all_treatments_sub = (
             select(
@@ -1516,7 +1755,7 @@ class AccountingService:
                 )
                 .join(models.Patient, models.Payment.patient_id == models.Patient.id)
                 .where(
-                    models.Payment.is_voided.is_(False),
+                    period_active_payment_predicate,
                     models.Payment.date >= start,
                     models.Payment.date <= end,
                     *patient_scope_filters,
@@ -1585,40 +1824,45 @@ class AccountingService:
             models.Patient.is_deleted == False,  # noqa: E712
         )
 
-        if search:
-            search_pat = f"%{search}%"
-            stmt = stmt.where(
-                or_(
-                    models.Patient.name.ilike(search_pat),
-                    models.Patient.phone.ilike(search_pat),
-                )
-            )
+        for clause in build_patient_account_filter_clauses(
+            patient_id=patient_id,
+            file_number=parsed_file_number,
+            search=search,
+        ):
+            stmt = stmt.where(clause)
 
-        if patient_id:
-            stmt = stmt.where(models.Patient.id == patient_id)
-        elif outstanding_only:
+        if outstanding_only and patient_id is None:
             stmt = stmt.where(all_invoiced_expr - all_paid_expr > 0)
-        elif start and end:
-            period_filter = or_(
-                period_treatments_sub.c.patient_id.is_not(None),
-                period_payments_sub.c.patient_id.is_not(None),
-                period_adj_sub.c.patient_id.is_not(None),
-            )
-            check_period_stmt = (
-                select(models.Patient.id)
-                .outerjoin(period_treatments_sub, models.Patient.id == period_treatments_sub.c.patient_id)
-                .outerjoin(period_payments_sub, models.Patient.id == period_payments_sub.c.patient_id)
-                .outerjoin(period_adj_sub, models.Patient.id == period_adj_sub.c.patient_id)
-                .where(
-                    models.Patient.tenant_id == self.tenant_id,
-                    models.Patient.is_deleted == False,  # noqa: E712
-                    period_filter,
+        elif patient_id is None and parsed_file_number is None:
+            if start and end:
+                period_filter = or_(
+                    period_treatments_sub.c.patient_id.is_not(None),
+                    period_payments_sub.c.patient_id.is_not(None),
+                    period_adj_sub.c.patient_id.is_not(None),
                 )
-                .limit(1)
-            )
-            has_period_activity = (await self.db.execute(check_period_stmt)).scalar() is not None
-            if has_period_activity:
-                stmt = stmt.where(period_filter)
+                check_period_stmt = (
+                    select(models.Patient.id)
+                    .outerjoin(period_treatments_sub, models.Patient.id == period_treatments_sub.c.patient_id)
+                    .outerjoin(period_payments_sub, models.Patient.id == period_payments_sub.c.patient_id)
+                    .outerjoin(period_adj_sub, models.Patient.id == period_adj_sub.c.patient_id)
+                    .where(
+                        models.Patient.tenant_id == self.tenant_id,
+                        models.Patient.is_deleted == False,  # noqa: E712
+                        period_filter,
+                    )
+                    .limit(1)
+                )
+                has_period_activity = (await self.db.execute(check_period_stmt)).scalar() is not None
+                if has_period_activity:
+                    stmt = stmt.where(period_filter)
+                else:
+                    stmt = stmt.where(
+                        or_(
+                            all_treatments_sub.c.patient_id.is_not(None),
+                            all_payments_sub.c.patient_id.is_not(None),
+                            all_adj_sub.c.patient_id.is_not(None),
+                        )
+                    )
             else:
                 stmt = stmt.where(
                     or_(
@@ -1627,14 +1871,6 @@ class AccountingService:
                         all_adj_sub.c.patient_id.is_not(None),
                     )
                 )
-        else:
-            stmt = stmt.where(
-                or_(
-                    all_treatments_sub.c.patient_id.is_not(None),
-                    all_payments_sub.c.patient_id.is_not(None),
-                    all_adj_sub.c.patient_id.is_not(None),
-                )
-            )
 
         report_subquery = stmt.order_by(None).subquery()
         total_count = (await self.db.execute(select(func.count()).select_from(report_subquery))).scalar() or 0
@@ -1666,7 +1902,7 @@ class AccountingService:
 
         rows = (
             await self.db.execute(
-                stmt.order_by(models.Patient.name.asc()).offset(skip).limit(limit)
+                stmt.order_by(models.Patient.name.asc(), models.Patient.id.asc()).offset(skip).limit(limit)
             )
         ).all()
 
@@ -1690,7 +1926,8 @@ class AccountingService:
             patients_data.append(
                 {
                     "patient_id": patient.id,
-                    "file_number": patient.file_number or patient.id,
+                    "clinic_file_number": patient.clinic_file_number,
+                    "file_number": patient.file_number,
                     "patient_name": patient.name,
                     "patient_phone": patient.phone,
                     "total_invoiced": period_invoiced,
@@ -1732,12 +1969,30 @@ class AccountingService:
         if not patient:
             return None
 
+        timezone_name = await get_tenant_timezone(self.db, self.tenant_id)
         normalized_start = start
         normalized_end = end
+        closed_windows: list[tuple[datetime, datetime, datetime]] = []
         if start and end:
+            local_start, local_end = await self._local_dates_for_range(start, end)
+            closed_windows = await get_closed_period_payment_windows(
+                self.db,
+                self.tenant_id,
+                timezone_name=timezone_name,
+                local_start=local_start,
+                local_end=local_end,
+            )
             normalized_start, normalized_end = await self._normalize_utc_range(start, end)
 
-        payment_stmt = select(models.Payment).where(models.Payment.patient_id == patient_id)
+        payment_stmt = (
+            select(models.Payment)
+            .join(models.Patient, models.Payment.patient_id == models.Patient.id)
+            .where(
+                models.Payment.patient_id == patient_id,
+                models.Patient.tenant_id == self.tenant_id,
+                models.Patient.is_deleted == False,  # noqa: E712
+            )
+        )
         if normalized_start and normalized_end:
             payment_stmt = payment_stmt.where(
                 models.Payment.date >= normalized_start,
@@ -1751,13 +2006,29 @@ class AccountingService:
         total_paid = 0.0
         for payment in payments:
             amount = float(payment.amount or 0.0)
-            total_paid += amount
+            is_voided = bool(getattr(payment, "is_voided", False))
+            voided_at = getattr(payment, "voided_at", None)
+            include_in_total = not is_voided or (
+                bool(closed_windows)
+                and voided_at is not None
+                and payment.date is not None
+                and any(
+                    w_start <= payment.date < w_end and voided_at > w_closed
+                    for w_start, w_end, w_closed in closed_windows
+                )
+            )
+            if include_in_total:
+                total_paid += amount
             payment_history.append(
                 {
                     "id": payment.id,
+                    "receipt_number": payment.receipt_number,
                     "date": str(payment.date),
                     "amount": amount,
                     "notes": payment.notes,
+                    "is_voided": is_voided,
+                    "voided_at": str(voided_at) if voided_at else None,
+                    "void_reason": getattr(payment, "void_reason", None),
                 }
             )
 
@@ -1793,7 +2064,6 @@ class AccountingService:
                 }
             )
 
-        timezone_name = await get_tenant_timezone(self.db, self.tenant_id)
         tenant_now = (
             datetime.now(timezone.utc)
             .astimezone(resolve_timezone(timezone_name))
@@ -1828,7 +2098,8 @@ class AccountingService:
 
         return {
             "patient_id": patient_id,
-            "file_number": patient.file_number or patient_id,
+            "clinic_file_number": patient.clinic_file_number,
+            "file_number": patient.file_number,
             "patient_name": patient.name,
             "patient_phone": patient.phone,
             "total_invoiced": total_invoiced,
@@ -1925,7 +2196,21 @@ class AccountingService:
                         models.Payment.notes.ilike(s),
                     )
                 )
-            source_count, source_amount = await get_source_totals(p_stmt, models.Payment.amount)
+            active_payment_predicate = (
+                await build_period_active_payment_predicate(
+                    self.db,
+                    self.tenant_id,
+                    timezone_name=await get_tenant_timezone(self.db, self.tenant_id),
+                    local_start=local_start_date,
+                    local_end=local_end_date,
+                )
+                if local_start_date and local_end_date
+                else models.Payment.is_voided.is_(False)
+            )
+            source_count, source_amount = await get_source_totals(
+                p_stmt,
+                case((active_payment_predicate, models.Payment.amount), else_=0),
+            )
             total_count += source_count
             total_inflow += source_amount
             p_res = (
@@ -1937,6 +2222,7 @@ class AccountingService:
                 patient_name = patient.name if patient else "مريض عام"
                 p_date = payment.date
                 ts = p_date.isoformat() if hasattr(p_date, "isoformat") else str(p_date)
+                voided_at = getattr(payment, "voided_at", None)
                 normalized_events.append(
                     {
                         "id": f"payment-{payment.id}",
@@ -1952,6 +2238,9 @@ class AccountingService:
                         "nav_url": f"/finance/payments?patient_id={payment.patient_id}",
                         "patient_id": payment.patient_id,
                         "user_id": payment.doctor_id,
+                        "patient_clinic_file_number": (
+                            patient.clinic_file_number if patient is not None else None
+                        ),
                         "patient_file_number": (
                             patient.clinic_file_number
                             if patient and patient.clinic_file_number is not None
@@ -1959,6 +2248,13 @@ class AccountingService:
                         ),
                         "payment_method": payment.payment_method or "cash",
                         "receipt_number": payment.receipt_number,
+                        "is_voided": bool(getattr(payment, "is_voided", False)),
+                        "voided_at": (
+                            voided_at.isoformat()
+                            if hasattr(voided_at, "isoformat")
+                            else (str(voided_at) if voided_at else None)
+                        ),
+                        "void_reason": getattr(payment, "void_reason", None),
                     }
                 )
 

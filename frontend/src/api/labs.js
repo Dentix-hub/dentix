@@ -1,4 +1,5 @@
 import { api } from './apiClient';
+import { executeFinancialOperation } from './billing';
 
 export const getLaboratories = () => api.get('/api/v1/laboratories');
 export const createLaboratory = (data) => api.post('/api/v1/laboratories', data);
@@ -17,7 +18,16 @@ export const getUpcomingLabAlerts = () => api.get('/api/v1/lab-orders/alerts/upc
 export const getLaboratoriesPerformance = () => api.get('/api/v1/laboratories/performance/summary');
 export const getLabStats = (labId) => api.get(`/api/v1/laboratories/${labId}/stats`);
 export const getLabPayments = (labId) => api.get(`/api/v1/laboratories/${labId}/payments`);
-export const createLabPayment = (labId, data) => api.post(`/api/v1/laboratories/${labId}/payments`, data);
+export const createLabPayment = (labId, data, options = {}) =>
+    executeFinancialOperation({
+        operation: 'lab_payment.create',
+        targetId: data?.lab_order_id ? `${labId}:${data.lab_order_id}` : labId,
+        operationId: options.operationId,
+        idempotencyKey: options.idempotencyKey,
+        restoreEpoch: options.restoreEpoch,
+        confirmNewAfterFenced: Boolean(options.confirmNewAfterFenced),
+        requestFn: (headers) => api.post(`/api/v1/laboratories/${labId}/payments`, data, { headers }),
+    });
 export const allocateLabPayment = (labId, paymentId, labOrderId) =>
     api.post(`/api/v1/laboratories/${labId}/payments/${paymentId}/allocate`, { lab_order_id: labOrderId });
 export const deallocateLabPayment = (labId, paymentId) =>

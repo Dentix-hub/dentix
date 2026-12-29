@@ -1,4 +1,5 @@
 import { api } from './apiClient';
+import { executeFinancialOperation } from './billing';
 
 export const getProcedureFinancials = (procedureId) => {
     return api.get(`/api/v1/financials/procedure/${procedureId}/analysis`);
@@ -64,6 +65,7 @@ export const recordSalaryPayment = (
     daysWorked = null,
     notes = null,
     adjustments = null,
+    options = {},
 ) => {
     const params = {
         user_id: userId,
@@ -79,11 +81,26 @@ export const recordSalaryPayment = (
         if (adjustments.deductions !== undefined) params.deductions = adjustments.deductions;
         if (adjustments.overtime !== undefined) params.overtime = adjustments.overtime;
     }
-    return api.post('/api/v1/accounting/salaries', null, { params });
+    return executeFinancialOperation({
+        operation: 'salary.create',
+        targetId: `${userId}:${month}`,
+        operationId: options.operationId,
+        idempotencyKey: options.idempotencyKey,
+        restoreEpoch: options.restoreEpoch,
+        confirmNewAfterFenced: Boolean(options.confirmNewAfterFenced),
+        requestFn: (headers) => api.post('/api/v1/accounting/salaries', null, { params, headers }),
+    });
 };
-export const reverseSalaryPayment = (paymentId, reason = null) =>
-    api.post(`/api/v1/accounting/salaries/${paymentId}/reverse`, reason ? { reason } : {});
-export const deleteSalaryPayment = (paymentId) => api.delete(`/api/v1/accounting/salaries/${paymentId}`);
+export const reverseSalaryPayment = (paymentId, reason = null, options = {}) =>
+    executeFinancialOperation({
+        operation: 'salary.reverse',
+        targetId: paymentId,
+        operationId: options.operationId,
+        idempotencyKey: options.idempotencyKey,
+        restoreEpoch: options.restoreEpoch,
+        confirmNewAfterFenced: Boolean(options.confirmNewAfterFenced),
+        requestFn: (headers) => api.post(`/api/v1/accounting/salaries/${paymentId}/reverse`, reason ? { reason } : {}, { headers }),
+    });
 export const updateHireDate = (userId, hireDate) =>
     patchStaffCompensation(userId, { hire_date: hireDate });
 

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
+import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 import PatientAccountsPage from '../features/finance/pages/PatientAccountsPage';
@@ -55,6 +55,7 @@ function createTestQueryClient() {
 
 const accountRow = {
     patient_id: 7,
+    clinic_file_number: 7,
     file_number: 7,
     patient_name: 'يوسف محمود',
     patient_phone: '01234567890',
@@ -65,6 +66,7 @@ const accountRow = {
 
 const statementPayload = {
     patient_id: 7,
+    clinic_file_number: 7,
     file_number: 7,
     patient_name: 'يوسف محمود',
     patient_phone: '01234567890',
@@ -175,7 +177,7 @@ describe('Finance Patient Accounts & Receivables V2', () => {
             expect(screen.getAllByLabelText('1500 EGP').length).toBeGreaterThan(0);
         });
 
-        it('normalizes a file_number URL filter to the explicit patient_id server filter', async () => {
+        it('sends file_number URL filter as file_number (not patient_id)', async () => {
             financialsApi.getPatientsReport.mockResolvedValue({
                 data: { data: { total: 1, patients: [accountRow] } },
             });
@@ -190,8 +192,259 @@ describe('Finance Patient Accounts & Receivables V2', () => {
 
             await waitFor(() => {
                 expect(financialsApi.getPatientsReport).toHaveBeenCalledWith(expect.objectContaining({
+                    file_number: '7',
+                }));
+            });
+            expect(financialsApi.getPatientsReport.mock.calls[0][0].patient_id).toBeUndefined();
+        });
+
+        it('preserves explicit patient_id filter, normalizes Arabic/Persian file numbers, keeps phone search on search, and rejects invalid file_number without broadening', async () => {
+            financialsApi.getPatientsReport.mockResolvedValue({
+                data: { data: { total: 1, patients: [accountRow] } },
+            });
+
+            const qc1 = createTestQueryClient();
+            const { unmount: u1 } = render(
+                <QueryClientProvider client={qc1}>
+                    <MemoryRouter initialEntries={['/finance/patient-accounts?patient_id=7']}>
+                        <PatientAccountsPage />
+                    </MemoryRouter>
+                </QueryClientProvider>
+            );
+            await waitFor(() => {
+                expect(financialsApi.getPatientsReport).toHaveBeenCalledWith(expect.objectContaining({
                     patient_id: 7,
                 }));
+            });
+            u1();
+
+            vi.clearAllMocks();
+            financialsApi.getPatientsReport.mockResolvedValue({
+                data: { data: { total: 1, patients: [accountRow] } },
+            });
+            const { unmount: u2 } = render(
+                <QueryClientProvider client={createTestQueryClient()}>
+                    <MemoryRouter initialEntries={['/finance/patient-accounts?file_number=٢٠٠']}>
+                        <PatientAccountsPage />
+                    </MemoryRouter>
+                </QueryClientProvider>
+            );
+            await waitFor(() => {
+                expect(financialsApi.getPatientsReport).toHaveBeenCalledWith(expect.objectContaining({
+                    file_number: '200',
+                }));
+            });
+            expect(financialsApi.getPatientsReport.mock.calls[0][0].patient_id).toBeUndefined();
+            u2();
+
+            vi.clearAllMocks();
+            financialsApi.getPatientsReport.mockResolvedValue({
+                data: { data: { total: 1, patients: [accountRow] } },
+            });
+            const { unmount: u3 } = render(
+                <QueryClientProvider client={createTestQueryClient()}>
+                    <MemoryRouter initialEntries={['/finance/patient-accounts?file_number=۲۰۰']}>
+                        <PatientAccountsPage />
+                    </MemoryRouter>
+                </QueryClientProvider>
+            );
+            await waitFor(() => {
+                expect(financialsApi.getPatientsReport).toHaveBeenCalledWith(expect.objectContaining({
+                    file_number: '200',
+                }));
+            });
+            u3();
+
+            // Phone input stays on `search` param (never diverted to file_number).
+            vi.clearAllMocks();
+            financialsApi.getPatientsReport.mockResolvedValue({
+                data: { data: { total: 1, patients: [accountRow] } },
+            });
+            const { unmount: u4 } = render(
+                <QueryClientProvider client={createTestQueryClient()}>
+                    <MemoryRouter initialEntries={['/finance/patient-accounts']}>
+                        <PatientAccountsPage />
+                    </MemoryRouter>
+                </QueryClientProvider>
+            );
+            await waitFor(() => expect(screen.getAllByText('يوسف محمود').length).toBeGreaterThan(0));
+            const searchInput = screen.getByPlaceholderText('البحث برقم الملف، اسم المريض، أو رقم الهاتف...');
+            fireEvent.change(searchInput, { target: { value: '٠١٠١٢٣٤٥٦٧٨' } });
+            await waitFor(() => {
+                const calls = financialsApi.getPatientsReport.mock.calls.map(([p]) => p);
+                expect(calls.some((p) => p.search === '٠١٠١٢٣٤٥٦٧٨' && p.file_number === undefined && p.patient_id === undefined)).toBe(true);
+            });
+            u4();
+
+            // Invalid explicit file_number forwards raw value so server rejects 400 and keeps summary at 0.
+            vi.clearAllMocks();
+            financialsApi.getPatientsReport.mockRejectedValueOnce({ response: { status: 400 } });
+            render(
+                <QueryClientProvider client={createTestQueryClient()}>
+                    <MemoryRouter initialEntries={['/finance/patient-accounts?file_number=abc']}>
+                        <PatientAccountsPage />
+                    </MemoryRouter>
+                </QueryClientProvider>
+            );
+            await waitFor(() => {
+                expect(financialsApi.getPatientsReport).toHaveBeenCalledWith(expect.objectContaining({
+                    file_number: 'abc',
+                }));
+                expect(screen.getByLabelText('0 EGP')).toBeInTheDocument();
+            });
+        });
+
+        it('displays unassigned label (never patient_id) and sends expected_clinic_file_number="unassigned" when paying', async () => {
+            const unassignedRow = {
+                patient_id: 303,
+                clinic_file_number: null,
+                file_number: 303,
+                patient_name: 'مريض غير مخصص',
+                patient_phone: '01033330303',
+                total_invoiced: 500,
+                total_paid: 0,
+                all_time_outstanding: 500,
+            };
+            financialsApi.getPatientsReport.mockResolvedValue({
+                data: {
+                    data: {
+                        total: 1,
+                        summary: { total_outstanding: 500 },
+                        patients: [unassignedRow],
+                    },
+                },
+            });
+            patientsApi.getPatients.mockResolvedValue({
+                data: { data: [{ id: 303, name: 'مريض غير مخصص', clinic_file_number: null, file_number: 303 }] },
+            });
+            billingApi.createPayment.mockResolvedValue({ data: { data: { id: 999 } } });
+
+            render(
+                <QueryClientProvider client={createTestQueryClient()}>
+                    <MemoryRouter>
+                        <PatientAccountsPage />
+                    </MemoryRouter>
+                </QueryClientProvider>
+            );
+
+            await waitFor(() => expect(screen.getAllByText('غير مخصص').length).toBeGreaterThan(0));
+            expect(screen.queryByText('#303')).toBeNull();
+
+            fireEvent.click(screen.getByTitle('تسجيل دفعة'));
+            await waitFor(() => expect(screen.getByRole('combobox')).toHaveValue('مريض غير مخصص'));
+            fireEvent.change(screen.getByPlaceholderText('0.00'), { target: { value: '50' } });
+            fireEvent.click(screen.getByText('تسجيل السند'));
+
+            await waitFor(() => {
+                expect(billingApi.createPayment).toHaveBeenCalledWith({
+                    patient_id: 303,
+                    expected_clinic_file_number: 'unassigned',
+                    amount: 50,
+                    notes: undefined,
+                });
+            });
+        });
+
+        it('distinguishes absent vs explicit empty/whitespace file_number in the same QueryClient warm cache', async () => {
+            const file5Row = {
+                patient_id: 501,
+                clinic_file_number: 5,
+                file_number: 5,
+                patient_name: 'Zeta Single File 5',
+                patient_phone: '01044440005',
+                total_invoiced: 300,
+                total_paid: 0,
+                all_time_outstanding: 300,
+            };
+            const unassignedRow = {
+                patient_id: 502,
+                clinic_file_number: null,
+                file_number: 502,
+                patient_name: 'Zeta Unassigned Patient',
+                patient_phone: '01044440099',
+                total_invoiced: 500,
+                total_paid: 0,
+                all_time_outstanding: 500,
+            };
+
+            financialsApi.getPatientsReport.mockImplementation(async (params) => {
+                if (Object.prototype.hasOwnProperty.call(params, 'file_number')) {
+                    if (params.file_number === '5') {
+                        return { data: { data: { total: 1, summary: { total_outstanding: 300 }, patients: [file5Row] } } };
+                    }
+                    throw { response: { status: 400 } };
+                }
+                return { data: { data: { total: 2, summary: { total_outstanding: 800 }, patients: [file5Row, unassignedRow] } } };
+            });
+
+            let navFn;
+            function NavHarness() {
+                navFn = useNavigate();
+                return null;
+            }
+
+            const sharedQc = createTestQueryClient();
+            render(
+                <QueryClientProvider client={sharedQc}>
+                    <MemoryRouter initialEntries={['/finance/patient-accounts']}>
+                        <NavHarness />
+                        <PatientAccountsPage />
+                    </MemoryRouter>
+                </QueryClientProvider>,
+            );
+
+            await waitFor(() => {
+                expect(screen.getAllByText('Zeta Single File 5').length).toBeGreaterThan(0);
+                expect(screen.getAllByText('Zeta Unassigned Patient').length).toBeGreaterThan(0);
+                expect(screen.getByLabelText('800 EGP')).toBeInTheDocument();
+            });
+
+            // Navigate to valid filter ?file_number=5
+            await act(async () => {
+                navFn('/finance/patient-accounts?file_number=5');
+            });
+            await waitFor(() => {
+                expect(screen.getAllByText('Zeta Single File 5').length).toBeGreaterThan(0);
+                expect(screen.queryAllByText('Zeta Unassigned Patient')).toHaveLength(0);
+                expect(screen.getAllByLabelText('300 EGP').length).toBeGreaterThan(0);
+            });
+
+            // Navigate to explicit empty ?file_number= within 30s warm staleTime
+            financialsApi.getPatientsReport.mockClear();
+            await act(async () => {
+                navFn('/finance/patient-accounts?file_number=');
+            });
+            await waitFor(() => {
+                expect(financialsApi.getPatientsReport).toHaveBeenCalledWith(
+                    expect.objectContaining({ file_number: '' }),
+                );
+                expect(screen.queryAllByText('Zeta Single File 5')).toHaveLength(0);
+                expect(screen.queryAllByText('Zeta Unassigned Patient')).toHaveLength(0);
+                expect(screen.getByLabelText('0 EGP')).toBeInTheDocument();
+            });
+
+            // Navigate to whitespace-only ?file_number=%20%20 (distinct key from '' and absent)
+            financialsApi.getPatientsReport.mockClear();
+            await act(async () => {
+                navFn('/finance/patient-accounts?file_number=%20%20');
+            });
+            await waitFor(() => {
+                expect(financialsApi.getPatientsReport).toHaveBeenCalledWith(
+                    expect.objectContaining({ file_number: '  ' }),
+                );
+                expect(screen.queryAllByText('Zeta Single File 5')).toHaveLength(0);
+                expect(screen.queryAllByText('Zeta Unassigned Patient')).toHaveLength(0);
+                expect(screen.getByLabelText('0 EGP')).toBeInTheDocument();
+            });
+
+            // Navigate back to unfiltered view -> warm cache restores both rows & 800 EGP
+            await act(async () => {
+                navFn('/finance/patient-accounts');
+            });
+            await waitFor(() => {
+                expect(screen.getAllByText('Zeta Single File 5').length).toBeGreaterThan(0);
+                expect(screen.getAllByText('Zeta Unassigned Patient').length).toBeGreaterThan(0);
+                expect(screen.getByLabelText('800 EGP')).toBeInTheDocument();
             });
         });
 
@@ -238,7 +491,7 @@ describe('Finance Patient Accounts & Receivables V2', () => {
                 },
             });
             patientsApi.getPatients.mockResolvedValue({
-                data: { data: [{ id: 7, name: 'يوسف محمود', file_number: 7 }] },
+                data: { data: [{ id: 7, name: 'يوسف محمود', clinic_file_number: 7, file_number: 7 }] },
             });
             billingApi.createPayment.mockResolvedValue({ data: { data: { id: 888 } } });
 

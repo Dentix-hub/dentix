@@ -18,7 +18,9 @@ from backend.core.response import success_response
 from backend.core.tenant_context import require_tenant_id
 from backend.database import get_async_db
 from backend.models import User
+from backend.services.accounting_service import build_period_active_payment_predicate
 from backend.services.inventory_service import inventory_service
+from backend.services.patient_account_adjustment_service import active_adjustment_filter
 from backend.services.tenant_time_service import get_tenant_timezone
 from backend.utils.tenant_time import (
     resolve_timezone,
@@ -128,25 +130,51 @@ async def get_profitability(
     if current_user.role not in ["admin", "super_admin"]:
         raise HTTPException(status_code=403, detail="Insufficient permissions")
     tenant_id = require_tenant_id(current_user)
-    now = datetime.now(timezone.utc)
+    now_utc = datetime.now(timezone.utc)
+    now = now_utc.replace(tzinfo=None)
     if period == "24h":
-        start_date = now - timedelta(hours=24)
+        start_utc = now_utc - timedelta(hours=24)
     elif period == "7d":
-        start_date = now - timedelta(days=7)
+        start_utc = now_utc - timedelta(days=7)
     elif period == "90d":
-        start_date = now - timedelta(days=90)
+        start_utc = now_utc - timedelta(days=90)
     else:
-        start_date = now - timedelta(days=30)
+        start_utc = now_utc - timedelta(days=30)
+    start_date = start_utc.replace(tzinfo=None)
+
+    timezone_name = await get_tenant_timezone(db, tenant_id)
+    expense_start_date = tenant_local_date(timezone_name, now_utc=start_utc)
+    expense_end_date = tenant_local_date(timezone_name, now_utc=now_utc)
+
+    refund_subquery = (
+        select(func.coalesce(func.sum(models.PatientAccountAdjustment.amount), 0))
+        .join(
+            models.Patient,
+            models.PatientAccountAdjustment.patient_id == models.Patient.id,
+        )
+        .where(
+            models.Patient.tenant_id == tenant_id,
+            models.PatientAccountAdjustment.tenant_id == tenant_id,
+            active_adjustment_filter(),
+            models.PatientAccountAdjustment.adjustment_type == "refund",
+            models.PatientAccountAdjustment.date >= start_date,
+            models.PatientAccountAdjustment.date <= now,
+        )
+        .scalar_subquery()
+    )
 
     revenue = as_decimal(
         (
             await db.execute(
-                select(func.sum(models.Payment.amount))
+                select(
+                    func.coalesce(func.sum(models.Payment.amount), 0) - refund_subquery
+                )
                 .join(models.Patient, models.Payment.patient_id == models.Patient.id)
                 .where(
                     models.Payment.date >= start_date,
+                    models.Payment.date <= now,
                     models.Patient.tenant_id == tenant_id,
-                    models.Patient.is_deleted == False,  # noqa: E712
+                    models.Payment.is_voided.is_(False),
                 )
             )
         ).scalar()
@@ -155,7 +183,8 @@ async def get_profitability(
         (
             await db.execute(
                 select(func.sum(models.Expense.cost)).where(
-                    models.Expense.date >= start_date.date(),
+                    models.Expense.date >= expense_start_date,
+                    models.Expense.date <= expense_end_date,
                     models.Expense.tenant_id == tenant_id,
                 )
             )
@@ -166,6 +195,7 @@ async def get_profitability(
             await db.execute(
                 select(func.sum(models.LabPayment.amount)).where(
                     models.LabPayment.date >= start_date,
+                    models.LabPayment.date <= now,
                     models.LabPayment.tenant_id == tenant_id,
                 )
             )
@@ -229,20 +259,49 @@ async def get_profitability_trend(
         local_date=end_day,
     )
 
+    active_payment_predicate = await build_period_active_payment_predicate(
+        db,
+        tenant_id,
+        timezone_name=timezone_name,
+        local_start=start_day,
+        local_end=end_day,
+    )
+
     payment_rows = (
         await db.execute(
             select(models.Payment.date, models.Payment.amount)
             .join(models.Patient, models.Payment.patient_id == models.Patient.id)
             .where(
                 models.Patient.tenant_id == tenant_id,
-                models.Patient.is_deleted == False,  # noqa: E712
+                active_payment_predicate,
                 models.Payment.date >= utc_start,
                 models.Payment.date < utc_end_exclusive,
             )
         )
     ).all()
 
-    collected_by_day: dict[str, float] = {}
+    refund_rows = (
+        await db.execute(
+            select(
+                models.PatientAccountAdjustment.date,
+                models.PatientAccountAdjustment.amount,
+            )
+            .join(
+                models.Patient,
+                models.PatientAccountAdjustment.patient_id == models.Patient.id,
+            )
+            .where(
+                models.Patient.tenant_id == tenant_id,
+                models.PatientAccountAdjustment.tenant_id == tenant_id,
+                active_adjustment_filter(),
+                models.PatientAccountAdjustment.adjustment_type == "refund",
+                models.PatientAccountAdjustment.date >= utc_start,
+                models.PatientAccountAdjustment.date < utc_end_exclusive,
+            )
+        )
+    ).all()
+
+    collected_by_day: dict[str, Decimal] = {}
     for timestamp, amount in payment_rows:
         if timestamp is None:
             continue
@@ -252,13 +311,24 @@ async def get_profitability_trend(
             else timestamp.astimezone(timezone.utc)
         )
         key = aware_utc.astimezone(tenant_tz).date().isoformat()
-        collected_by_day[key] = collected_by_day.get(key, 0.0) + float(amount or 0.0)
+        collected_by_day[key] = collected_by_day.get(key, Decimal("0")) + as_decimal(amount)
+
+    for timestamp, amount in refund_rows:
+        if timestamp is None:
+            continue
+        aware_utc = (
+            timestamp.replace(tzinfo=timezone.utc)
+            if timestamp.tzinfo is None
+            else timestamp.astimezone(timezone.utc)
+        )
+        key = aware_utc.astimezone(tenant_tz).date().isoformat()
+        collected_by_day[key] = collected_by_day.get(key, Decimal("0")) - as_decimal(amount)
 
     expense_rows = (
         await db.execute(
             select(
                 models.Expense.date.label("day"),
-                func.coalesce(func.sum(models.Expense.cost), 0.0).label("amount"),
+                func.coalesce(func.sum(models.Expense.cost), 0).label("amount"),
             )
             .where(
                 models.Expense.tenant_id == tenant_id,
@@ -269,7 +339,7 @@ async def get_profitability_trend(
         )
     ).all()
     expenses_by_day = {
-        day.isoformat(): float(amount or 0.0)
+        day.isoformat(): as_decimal(amount)
         for day, amount in expense_rows
         if day is not None
     }
@@ -278,14 +348,14 @@ async def get_profitability_trend(
     day = start_day
     while day <= end_day:
         key = day.isoformat()
-        collected = collected_by_day.get(key, 0.0)
-        expenses = expenses_by_day.get(key, 0.0)
+        collected = collected_by_day.get(key, Decimal("0"))
+        expenses = expenses_by_day.get(key, Decimal("0"))
         timeline.append(
             {
                 "date": key,
-                "revenue": round(collected, 2),
-                "expenses": round(expenses, 2),
-                "net_profit": round(collected - expenses, 2),
+                "revenue": _money_json(collected),
+                "expenses": _money_json(expenses),
+                "net_profit": _money_json(collected - expenses),
             }
         )
         day += timedelta(days=1)

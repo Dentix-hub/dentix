@@ -1,6 +1,7 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { renderHook, waitFor } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, renderHook, screen, act, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import * as dateTimeUtils from '@/utils/dateTime';
 import {
     appointmentOverlapsBusinessDate,
     computeWallClockEndIso,
@@ -14,6 +15,104 @@ import { useNextVisitRequests } from '@/hooks/useAppointments';
 const mockGetAppointments = vi.fn();
 const mockGetProcedures = vi.fn();
 const mockGetReceptionNvr = vi.fn();
+const mockGetDoctors = vi.fn(() => Promise.resolve({ data: [] }));
+
+const searchParamsState = vi.hoisted(() => ({
+    current: new URLSearchParams('view=calendar'),
+    setSearchParams: vi.fn(),
+}));
+const calendarProbe = vi.hoisted(() => ({ props: null }));
+
+vi.mock('react-i18next', () => {
+    const t = (key, fallback) => fallback || key;
+    const i18n = { language: 'en', resolvedLanguage: 'en', changeLanguage: vi.fn() };
+    return {
+        useTranslation: () => ({ t, i18n }),
+    };
+});
+
+vi.mock('react-router-dom', async (importOriginal) => {
+    const actual = await importOriginal();
+    return {
+        ...actual,
+        useSearchParams: () => [searchParamsState.current, searchParamsState.setSearchParams],
+    };
+});
+
+vi.mock('@/store/tenant.store', () => ({
+    useTenantStore: (selector) => selector({ tenant: { timezone: 'Africa/Cairo' } }),
+}));
+
+vi.mock('@/api/admin', () => ({
+    getDoctors: (...args) => mockGetDoctors(...args),
+}));
+
+vi.mock('@/features/appointments/FollowUpDashboard', () => ({
+    default: () => <div data-testid="follow-up-dashboard" />,
+}));
+
+vi.mock('@/features/appointments/components/NextVisitQueue', () => ({
+    default: () => <div data-testid="next-visit-queue" />,
+}));
+
+vi.mock('@/features/ai/AssistantLauncherButton', () => ({
+    default: () => null,
+}));
+
+vi.mock('@/shared/ui/WeeklyCalendar', () => ({
+    default: (props) => {
+        calendarProbe.props = props;
+        return (
+            <div
+                data-testid="weekly-calendar-probe"
+                data-clinic-today={props.clinicToday || ''}
+                data-clinic-timezone={props.clinicTimeZone || ''}
+            />
+        );
+    },
+}));
+
+vi.mock('@/shared/ui', async (importOriginal) => {
+    const actual = await importOriginal();
+    return {
+        ...actual,
+        toast: {
+            loading: vi.fn().mockReturnValue('toast-id'),
+            success: vi.fn(),
+            error: vi.fn(),
+        },
+    };
+});
+
+vi.mock('@/hooks/useUpcomingLabAlerts', () => ({
+    useUpcomingLabAlerts: () => ({ alertsByAppointmentId: new Map(), alerts: [] }),
+}));
+
+vi.mock('@/hooks/usePatients', () => ({
+    usePatients: () => ({ data: [], isLoading: false, refetch: vi.fn() }),
+    useCreatePatient: () => ({ mutateAsync: vi.fn(), isPending: false }),
+}));
+
+vi.mock('@/hooks/useAppointments', async (importOriginal) => {
+    const actual = await importOriginal();
+    const { useQuery } = await import('@tanstack/react-query');
+    const { fetchAppointmentsRangeAll: fetchRangeAll } = await import('@/api/appointments');
+    const { queryKeys } = await import('@/lib/queryClient');
+    return {
+        ...actual,
+        useAppointments: () => useQuery({
+            queryKey: queryKeys.appointments,
+            queryFn: () => fetchRangeAll({ limit: 100 }),
+            retry: false,
+        }),
+        useUpdateAppointmentStatus: () => ({ mutateAsync: vi.fn(), isPending: false }),
+        useUpdateAppointment: () => ({ mutateAsync: vi.fn(), isPending: false }),
+        useScheduleNextVisitRequest: () => ({ mutateAsync: vi.fn(), isPending: false }),
+        useCancelNextVisitRequest: () => ({ mutateAsync: vi.fn(), isPending: false }),
+    };
+});
+
+import Appointments from '@/pages/Appointments';
 
 vi.mock('@/api/apiClient', () => ({
     api: {
@@ -49,9 +148,18 @@ describe('PR-13 calendar, midnight overlap, range errors & unbounded paging (T-0
 
     beforeEach(() => {
         vi.clearAllMocks();
+        calendarProbe.props = null;
+        searchParamsState.current = new URLSearchParams('view=calendar');
+        mockGetAppointments.mockReset();
+        mockGetProcedures.mockReset();
+        mockGetReceptionNvr.mockReset();
         queryClient = new QueryClient({
             defaultOptions: { queries: { retry: false } },
         });
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
     });
 
     it('T-038: selects exact today IDs, ignores stale Waiting, and groups status aliases', () => {
@@ -97,6 +205,62 @@ describe('PR-13 calendar, midnight overlap, range errors & unbounded paging (T-0
         const ms = msUntilNextClinicMidnight('Africa/Cairo', new Date('2027-05-10T21:59:00Z'));
         expect(ms).toBeGreaterThan(0);
         expect(ms).toBeLessThanOrEqual(24 * 60 * 60 * 1000 + 1000);
+    });
+
+    it('T-039b: exposes Cairo clinic wall clock at 23:30 and 00:30 while a New York viewer is on the same day', () => {
+        expect(dateTimeUtils.getClinicWallClockIso('Africa/Cairo', new Date('2027-01-15T21:30:00Z')))
+            .toBe('2027-01-15T23:30:00');
+        expect(dateTimeUtils.getClinicWallClockIso('Africa/Cairo', new Date('2027-01-15T22:30:00Z')))
+            .toBe('2027-01-16T00:30:00');
+        expect(dateTimeUtils.getDateInTimeZone('America/New_York', new Date('2027-01-15T22:30:00Z')))
+            .toBe('2027-01-15');
+    });
+
+    it('T-039c: automatically rolls clinic date, refreshes appointments, and invalidates dashboard at Cairo midnight without reload', async () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date('2027-01-15T21:59:00Z')); // Cairo 2027-01-15 23:59:00
+        const appt = {
+            id: 501,
+            patient_id: 1,
+            patient_name: 'Midnight Patient',
+            date_time: '2027-01-15T23:30:00',
+            duration_minutes: 60,
+            status: 'Scheduled',
+        };
+        mockGetAppointments.mockResolvedValue({ data: [appt] });
+        const localClient = new QueryClient({
+            defaultOptions: { queries: { retry: false } },
+        });
+        const invalidateSpy = vi.spyOn(localClient, 'invalidateQueries');
+
+        render(
+            <QueryClientProvider client={localClient}>
+                <Appointments />
+            </QueryClientProvider>,
+        );
+
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(0);
+        });
+
+        expect(screen.getByTestId('weekly-calendar-probe')).toBeInTheDocument();
+        expect(calendarProbe.props.clinicToday).toBe('2027-01-15');
+        expect(calendarProbe.props.clinicTimeZone).toBe('Africa/Cairo');
+        const fetchesBeforeMidnight = mockGetAppointments.mock.calls.length;
+        expect(fetchesBeforeMidnight).toBeGreaterThan(0);
+
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(61000);
+        });
+
+        expect(calendarProbe.props.clinicToday).toBe('2027-01-16');
+        expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['appointments'] });
+        expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['dashboard', 'stats'] });
+
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(0);
+        });
+        expect(mockGetAppointments.mock.calls.length).toBeGreaterThan(fetchesBeforeMidnight);
     });
 
     it('T-040: throws structured incomplete-range error carrying partialItems when page 2 fails', async () => {

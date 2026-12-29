@@ -10,6 +10,13 @@ import { buildWhatsAppHref } from '@/utils/whatsapp';
 const whatsappHref = (phone) => buildWhatsAppHref(phone);
 
 function PatientIdentity({ patient }) {
+    const { t } = useTranslation();
+    const rawFile = Object.prototype.hasOwnProperty.call(patient, 'clinic_file_number')
+        ? patient.clinic_file_number
+        : patient.file_number;
+    const fileLabel = rawFile !== null && rawFile !== undefined && rawFile !== ''
+        ? `#${rawFile}`
+        : t('patients.unassigned_file', 'غير مخصص');
     return (
         <div className="flex min-w-0 items-center gap-3">
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-control border border-primary-200/70 bg-primary-50 text-sm font-semibold text-primary-800 dark:border-primary-800/60 dark:bg-primary-950/50 dark:text-primary-200">
@@ -26,7 +33,7 @@ function PatientIdentity({ patient }) {
                     </Link>
                     <MedicalAlertBadge alert={patient.medical_alert} />
                 </div>
-                <span className="text-xs text-text-muted tabular-nums md:hidden" dir="ltr">#{patient.file_number || patient.id}</span>
+                <span className="text-xs text-text-muted tabular-nums md:hidden" dir="ltr">{fileLabel}</span>
             </div>
         </div>
     );
@@ -179,7 +186,14 @@ export default memo(function PatientTable({ patients, isLoading, isError, search
                         {patients.map((patient) => (
                             <tr key={patient.id} className="transition-colors hover:bg-surface-hover/50">
                                 <td className="px-5 py-3"><PatientIdentity patient={patient} /></td>
-                                <td className="px-5 py-3 text-sm font-medium text-text-secondary tabular-nums"><span dir="ltr">#{patient.file_number || patient.id}</span></td>
+                                <td className="px-5 py-3 text-sm font-medium text-text-secondary tabular-nums"><span dir="ltr">{(() => {
+                                    const rawFile = Object.prototype.hasOwnProperty.call(patient, 'clinic_file_number')
+                                        ? patient.clinic_file_number
+                                        : patient.file_number;
+                                    return rawFile !== null && rawFile !== undefined && rawFile !== ''
+                                        ? `#${rawFile}`
+                                        : t('patients.unassigned_file', 'غير مخصص');
+                                })()}</span></td>
                                 <td className="px-5 py-3 text-sm text-text-secondary tabular-nums">{patient.age ? t('patientDetails.info_card.age_years', { age: patient.age }) : '—'}</td>
                                 <td className="px-5 py-3 text-sm text-text-secondary tabular-nums"><span dir="ltr">{patient.phone || '—'}</span></td>
                                 <td className="px-5 py-3 text-sm text-text-secondary">{patient.assigned_doctor_name || '—'}</td>

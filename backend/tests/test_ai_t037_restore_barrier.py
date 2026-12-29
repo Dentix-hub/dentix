@@ -143,7 +143,7 @@ def test_clinic_archive_revisions_and_routes_stay_compatible():
     from backend.services.tenant_backup_config import supported_archive_revisions
 
     assert set(supported_archive_revisions("head")) == {
-        "head", "20261226a006", "20261226a005", "20261226a004", "20261226a003",
+        "head", "20261228a001", "20261226a007", "20261226a006", "20261226a005", "20261226a004", "20261226a003",
         "20261226a002", "20261226a001", "20261222b002", "d42a71e9bc83",
         "e82c19f5a406", "f17a93c60e24", "ab52d9c807a1", "bc78a10d932e",
         "e2b3c4d5e6f7", "8a9b0c1d2e3f", "9f1a2b3c4d5e", "b2c3d4e5f6a7",

@@ -14,6 +14,7 @@ import pytest
 
 from backend.core.disposable_target_guard import (
     assert_no_pii_in_payload,
+    install_disposable_sentinel,
     install_shared_target_sentinel,
     verify_disposable_postgres_target,
 )
@@ -32,7 +33,7 @@ AUDIT_SCRIPT = PROJECT_ROOT / "scripts" / "ops" / "audit_release_readiness_aggre
 
 @pytest.fixture(scope="module")
 def migrated_pg15_cluster():
-    with DisposablePostgresCluster(preferred_major=15) as cluster:
+    with DisposablePostgresCluster(preferred_major=15, require_major=15) as cluster:
         cluster.run_migrations()
         cluster.provision_restricted_roles()
         cluster.verify_system_role()
@@ -69,7 +70,7 @@ def test_t001_disposable_target_sentinel_and_pii_free_logs(migrated_pg15_cluster
     ]
 
     info = verify_disposable_postgres_target(cluster.owner_url, expected_sha=cluster.pinned_sha)
-    assert 150000 <= info["pg_version_num"] <= 169999
+    assert 150000 <= info["pg_version_num"] < 160000
     assert info["cluster_name"].startswith("dentix_synth_")
     assert info["pinned_sha"] == cluster.pinned_sha
 
@@ -203,9 +204,16 @@ def test_t002_id_file_collision_without_payments_flagged_only(migrated_pg15_clus
 
 
 def test_gaps_stock_and_fk_metadata_aggregates(migrated_pg15_cluster):
+    """Part A verifies current PR-14 constraints reject invalid stock/sessions on HEAD;
+    Part B runs the aggregate audit against an explicitly labeled isolated simulated
+    pre-PR14 fixture database (without rewriting ``alembic_version``, because Dentix's
+    root Alembic revision ``ceb1e9e1108c`` is a no-op assuming pre-existing tables).
+    Never weakens or drops any production constraint on HEAD.
+    """
     cluster = migrated_pg15_cluster
     tenant_id = 91003
 
+    # --- Part A: Current HEAD schema & constraint proof ---
     with psycopg2.connect(cluster.owner_url) as conn:
         _seed_tenant(conn, tenant_id, "Synthetic PR00 Tenant Audit")
         with conn.cursor() as cur:
@@ -239,7 +247,168 @@ def test_gaps_stock_and_fk_metadata_aggregates(migrated_pg15_cluster):
                 """,
                 (tenant_id,),
             )
-            # Negative stock + duplicate ACTIVE sessions on one DIVISIBLE stock item.
+            cur.execute(
+                """
+                INSERT INTO warehouses (id, tenant_id, name, type)
+                VALUES (9101, %s, 'Main Synth WH', 'MAIN')
+                ON CONFLICT (id) DO NOTHING
+                """,
+                (tenant_id,),
+            )
+            cur.execute(
+                """
+                INSERT INTO materials (id, tenant_id, name, type, base_unit, packaging_ratio)
+                VALUES (9102, %s, 'Synth Composite', 'DIVISIBLE', 'g', 1.0)
+                ON CONFLICT (id) DO NOTHING
+                """,
+                (tenant_id,),
+            )
+            cur.execute(
+                """
+                INSERT INTO batches (id, material_id, tenant_id, batch_number, expiry_date, cost_per_unit)
+                VALUES (9103, 9102, %s, 'B-SYNTH-1', DATE '2028-01-01', 10.0)
+                ON CONFLICT (id) DO NOTHING
+                """,
+                (tenant_id,),
+            )
+        conn.commit()
+
+        # Prove current production constraint rejects negative stock quantity.
+        with conn.cursor() as cur:
+            with pytest.raises(psycopg2.errors.CheckViolation):
+                cur.execute(
+                    """
+                    INSERT INTO stock_items (id, warehouse_id, batch_id, tenant_id, quantity)
+                    VALUES (9104, 9101, 9103, %s, -2.5)
+                    """,
+                    (tenant_id,),
+                )
+        conn.rollback()
+
+        # Insert valid positive stock + one ACTIVE session, then prove duplicate ACTIVE is rejected.
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO stock_items (id, warehouse_id, batch_id, tenant_id, quantity)
+                VALUES (9104, 9101, 9103, %s, 10.0)
+                ON CONFLICT (id) DO NOTHING
+                """,
+                (tenant_id,),
+            )
+            cur.execute(
+                """
+                INSERT INTO material_sessions (tenant_id, stock_item_id, status, remaining_est)
+                VALUES (%s, 9104, 'ACTIVE', 0.5)
+                """,
+                (tenant_id,),
+            )
+        conn.commit()
+
+        with conn.cursor() as cur:
+            with pytest.raises(psycopg2.errors.UniqueViolation):
+                cur.execute(
+                    """
+                    INSERT INTO material_sessions (tenant_id, stock_item_id, status, remaining_est)
+                    VALUES (%s, 9104, 'ACTIVE', 0.4)
+                    """,
+                    (tenant_id,),
+                )
+        conn.rollback()
+
+    report_head = run_aggregate_audits(
+        cluster.owner_url,
+        require_disposable_sentinel=True,
+        expected_sha=cluster.pinned_sha,
+        pg_bin_dir=str(cluster.pg_bin_dir),
+    )
+
+    gaps = report_head["gaps"]
+    assert gaps["tenants_with_deleted_max_file_number_count"] >= 1
+    assert gaps["archive_omitted_tables"]["patient_account_adjustments"] >= 1
+    assert gaps["archive_omitted_tables"]["medical_alert_confirmations"] >= 1
+    assert gaps["unique_receipt_constraint_valid"] is True
+    assert report_head["overlaps"]["unique_file_constraint_valid"] is True
+    assert len(gaps["fk_delete_rules_referencing_patients"]) > 0
+    assert len(gaps["fk_delete_rules_referencing_payments"]) > 0
+    assert report_head["stock"]["negative_stock_items_count"] == 0
+    assert report_head["stock"]["duplicate_active_sessions_groups"]["total"] == 0
+    assert report_head["stock"]["auto_zeroing_applied"] is False
+
+    # --- Part B: Explicitly labeled isolated simulated pre-PR14 fixture ---
+    # Dentix's earliest Alembic revision (ceb1e9e1108c) is a no-op assuming tables
+    # already exist, so migrating an empty DB to 20261226a003 is impossible.
+    # Instead, load HEAD schema into a separate auxiliary disposable DB with ONLY
+    # the two PR-14 constraints omitted in memory prior to load, and LEAVE
+    # alembic_version EMPTY (never stamp/rewrite alembic_version manually).
+    # HEAD database remains completely untouched and enforced.
+    import re
+
+    sim_url = cluster.create_auxiliary_db("dentix_synth_sim_prepr14")
+    dump_res = subprocess.run(
+        [
+            str(cluster.pg_bin_dir / "pg_dump"),
+            "--schema-only",
+            "--no-owner",
+            "--no-privileges",
+            cluster.owner_url,
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert dump_res.returncode == 0, f"pg_dump --schema-only failed:\n{dump_res.stderr}"
+
+    sim_sql = dump_res.stdout
+    # Remove ck_stock_items_quantity_nonnegative constraint line cleanly (pg_dump emits one line per constraint).
+    sim_sql, n_chk1 = re.subn(
+        r",\s*\n\s*CONSTRAINT\s+ck_stock_items_quantity_nonnegative\s+CHECK\s*[^\n]*(?=\n\s*\);)",
+        "",
+        sim_sql,
+        flags=re.IGNORECASE,
+    )
+    sim_sql, n_chk2 = re.subn(
+        r"^[ \t]*CONSTRAINT\s+ck_stock_items_quantity_nonnegative\s+CHECK\s*[^\n]*,\s*\n",
+        "",
+        sim_sql,
+        flags=re.IGNORECASE | re.MULTILINE,
+    )
+    sim_sql, n_chk3 = re.subn(
+        r"ALTER\s+TABLE\s+[^;]*?ADD\s+CONSTRAINT\s+ck_stock_items_quantity_nonnegative\s+CHECK\s*[^;]*;\s*",
+        "",
+        sim_sql,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    # Remove uq_material_sessions_one_active_per_stock_item unique index statement & pg_dump comment header.
+    sim_sql = re.sub(
+        r"^--[^\n]*uq_material_sessions_one_active_per_stock_item[^\n]*\n",
+        "",
+        sim_sql,
+        flags=re.MULTILINE | re.IGNORECASE,
+    )
+    sim_sql, n_idx = re.subn(
+        r"CREATE\s+UNIQUE\s+INDEX\s+uq_material_sessions_one_active_per_stock_item\b[^;]*;\s*",
+        "",
+        sim_sql,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    assert (n_chk1 + n_chk2 + n_chk3) >= 1, "Expected ck_stock_items_quantity_nonnegative in HEAD schema dump"
+    assert n_idx >= 1, "Expected uq_material_sessions_one_active_per_stock_item in HEAD schema dump"
+    assert "ck_stock_items_quantity_nonnegative" not in sim_sql
+    assert "uq_material_sessions_one_active_per_stock_item" not in sim_sql
+
+    load_res = subprocess.run(
+        [str(cluster.pg_bin_dir / "psql"), "-v", "ON_ERROR_STOP=1", sim_url],
+        input=sim_sql,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert load_res.returncode == 0, f"Simulated pre-PR14 schema load failed:\n{load_res.stdout}\n{load_res.stderr}"
+
+    with psycopg2.connect(sim_url) as sconn:
+        install_disposable_sentinel(sconn, pinned_sha=cluster.pinned_sha, run_id=cluster.run_id)
+        _seed_tenant(sconn, tenant_id, "Synthetic PR00 Simulated Pre-PR14 Fixture")
+        with sconn.cursor() as cur:
             cur.execute(
                 """
                 INSERT INTO warehouses (id, tenant_id, name, type)
@@ -281,32 +450,26 @@ def test_gaps_stock_and_fk_metadata_aggregates(migrated_pg15_cluster):
                 """,
                 (tenant_id, tenant_id),
             )
-        conn.commit()
+        sconn.commit()
 
-    report = run_aggregate_audits(
-        cluster.owner_url,
+    report_sim = run_aggregate_audits(
+        sim_url,
         require_disposable_sentinel=True,
         expected_sha=cluster.pinned_sha,
         pg_bin_dir=str(cluster.pg_bin_dir),
     )
+    # Audit assumption check: simulated fixture leaves alembic_version empty (never forged).
+    assert report_sim["recovery_capacity"]["alembic_version"] is None
+    assert report_sim["recovery_capacity"]["matches_expected_head"] is False
 
-    gaps = report["gaps"]
-    assert gaps["tenants_with_deleted_max_file_number_count"] >= 1
-    assert gaps["archive_omitted_tables"]["patient_account_adjustments"] >= 1
-    assert gaps["archive_omitted_tables"]["medical_alert_confirmations"] >= 1
-    assert gaps["unique_receipt_constraint_valid"] is True
-    assert report["overlaps"]["unique_file_constraint_valid"] is True
-    assert len(gaps["fk_delete_rules_referencing_patients"]) > 0
-    assert len(gaps["fk_delete_rules_referencing_payments"]) > 0
-
-    stock = report["stock"]
+    stock = report_sim["stock"]
     assert stock["negative_stock_items_count"] >= 1
     assert stock["duplicate_active_sessions_groups"]["total"] >= 1
     assert stock["duplicate_active_sessions_groups"]["divisible"] >= 1
     assert stock["auto_zeroing_applied"] is False
 
-    # Confirm zero auto-zeroing from an independent connection.
-    with psycopg2.connect(cluster.owner_url) as check_conn:
+    # Confirm zero auto-zeroing from an independent connection to the simulated DB.
+    with psycopg2.connect(sim_url) as check_conn:
         with check_conn.cursor() as cur:
             cur.execute("SELECT quantity FROM stock_items WHERE id = 9104")
             assert cur.fetchone()[0] == -2.5

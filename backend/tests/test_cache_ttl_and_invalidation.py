@@ -173,3 +173,269 @@ def test_accounting_router_writes_are_covered_if_present():
     invalidations = source.count("invalidate_dashboard_cache(")
 
     assert commits == 0 or invalidations >= commits
+
+
+class _FakeRedis:
+    """Minimal in-memory Redis fake for cache invalidation/version tests."""
+
+    def __init__(self):
+        self.store: dict[str, str] = {}
+        self.fail_get_prefix: str | None = None
+
+    def get(self, key: str):
+        if self.fail_get_prefix and key.startswith(self.fail_get_prefix):
+            raise ConnectionError("redis unavailable")
+        return self.store.get(key)
+
+    def setex(self, key: str, expire: int, value: str):
+        self.store[key] = value
+
+    def delete(self, key: str):
+        self.store.pop(key, None)
+
+    def incr(self, key: str) -> int:
+        nxt = int(self.store.get(key, "0")) + 1
+        self.store[key] = str(nxt)
+        return nxt
+
+    def scan_iter(self, match: str):
+        if match.endswith("*"):
+            prefix = match[:-1]
+            return [k for k in list(self.store.keys()) if k.startswith(prefix)]
+        return [match] if match in self.store else []
+
+
+class _FakeEpochDB:
+    """Minimal async DB stub returning per-tenant restore_epoch sequences."""
+
+    def __init__(self, epochs: dict[int, int]):
+        self.epochs = dict(epochs)
+
+    async def execute(self, stmt):
+        params = stmt.compile().params
+        tid = next(iter(params.values()))
+        val = self.epochs.get(tid)
+        return SimpleNamespace(scalar_one_or_none=lambda: val)
+
+
+def test_prefix_invalidation_isolates_tenant_1_from_tenant_10(global_local_cache):
+    c = global_local_cache
+    c.set("dashboard_stats:1:e0:v0:2026-12-15", {"t": 1}, expire=60)
+    c.set("finance_stats:1:e0:v0:2026-12-15", {"t": 1}, expire=60)
+    c.set("dashboard_stats:1", {"t": 1}, expire=60)
+    c.set("finance_stats:1", {"t": 1}, expire=60)
+    c.set("dashboard_stats:10:e0:v0:2026-12-15", {"t": 10}, expire=60)
+    c.set("finance_stats:10:e0:v0:2026-12-15", {"t": 10}, expire=60)
+
+    invalidate_dashboard_cache(1)
+
+    assert c.get("dashboard_stats:1:e0:v0:2026-12-15") is None
+    assert c.get("finance_stats:1:e0:v0:2026-12-15") is None
+    assert c.get("dashboard_stats:1") is None
+    assert c.get("finance_stats:1") is None
+    assert c.get("dashboard_stats:10:e0:v0:2026-12-15") == {"t": 10}
+    assert c.get("finance_stats:10:e0:v0:2026-12-15") == {"t": 10}
+
+
+@pytest.mark.asyncio
+async def test_finance_stats_bypasses_local_cache_when_redis_disabled(monkeypatch, global_local_cache):
+    from datetime import date
+    from decimal import Decimal
+    from backend.routers import dashboard as dashboard_router
+
+    totals = [Decimal("1000.00"), Decimal("600.00")]
+    calls = 0
+
+    async def _fake_get_financial_stats(db, tenant_id, **kwargs):
+        nonlocal calls
+        val = totals[calls]
+        calls += 1
+        return {"total_received": val}
+
+    async def _fake_time_context(db, tenant_id):
+        return SimpleNamespace(timezone_name="UTC", business_date=date(2026, 12, 15))
+
+    monkeypatch.setattr(dashboard_router.crud, "get_financial_stats", _fake_get_financial_stats)
+    monkeypatch.setattr(dashboard_router, "get_tenant_time_context", _fake_time_context)
+
+    user = SimpleNamespace(
+        id=1,
+        tenant_id=1,
+        role="admin",
+        can_view_other_doctors_history=True,
+    )
+    first = await dashboard_router.get_finance_stats(request=SimpleNamespace(), db=_FakeEpochDB({1: 0}), current_user=user)
+    second = await dashboard_router.get_finance_stats(request=SimpleNamespace(), db=_FakeEpochDB({1: 1}), current_user=user)
+
+    assert calls == 2
+    assert first["data"]["total_received"] == Decimal("1000.00")
+    assert second["data"]["total_received"] == Decimal("600.00")
+    assert global_local_cache.local_cache == {}
+
+
+@pytest.mark.asyncio
+async def test_redis_mode_epoch_version_scope_isolation_and_decimal_roundtrip(monkeypatch):
+    from decimal import Decimal
+    from backend.services.cache_service import (
+        _LOCAL_TENANT_CACHE_VERSIONS,
+        get_or_compute_tenant_cached,
+    )
+
+    fake_redis = _FakeRedis()
+    monkeypatch.setattr(cache_module.cache, "use_redis", True)
+    monkeypatch.setattr(cache_module.cache, "redis_client", fake_redis)
+    _LOCAL_TENANT_CACHE_VERSIONS.pop(1, None)
+    _LOCAL_TENANT_CACHE_VERSIONS.pop(10, None)
+
+    db = _FakeEpochDB({1: 0, 10: 0})
+    admin_calls = 0
+
+    async def _compute_admin_t1():
+        nonlocal admin_calls
+        admin_calls += 1
+        return {"total_received": Decimal("1000.00") if admin_calls == 1 else Decimal("600.00")}
+
+    # Warm and hit admin scope for tenant 1
+    first = await get_or_compute_tenant_cached(
+        db,
+        cache_instance=cache_module.cache,
+        prefix="finance_stats",
+        tenant_id=1,
+        compute_fn=_compute_admin_t1,
+        key_parts=(None, False, "UTC", "2026-12-15"),
+    )
+    hit = await get_or_compute_tenant_cached(
+        db,
+        cache_instance=cache_module.cache,
+        prefix="finance_stats",
+        tenant_id=1,
+        compute_fn=_compute_admin_t1,
+        key_parts=(None, False, "UTC", "2026-12-15"),
+    )
+    assert admin_calls == 1
+    assert first["total_received"] == Decimal("1000.00")
+    assert Decimal(str(hit["total_received"])) == Decimal("1000.00")
+
+    # Restricted doctor scope and tenant 10 MUST NOT collide with tenant 1 admin entry
+    doc_val = await get_or_compute_tenant_cached(
+        db,
+        cache_instance=cache_module.cache,
+        prefix="finance_stats",
+        tenant_id=1,
+        compute_fn=lambda: {"total_received": Decimal("250.00")},
+        key_parts=(42, True, "UTC", "2026-12-15"),
+    )
+    t10_val = await get_or_compute_tenant_cached(
+        db,
+        cache_instance=cache_module.cache,
+        prefix="finance_stats",
+        tenant_id=10,
+        compute_fn=lambda: {"total_received": Decimal("9999.00")},
+        key_parts=(None, False, "UTC", "2026-12-15"),
+    )
+    assert doc_val["total_received"] == Decimal("250.00")
+    assert t10_val["total_received"] == Decimal("9999.00")
+
+    # Invalidate tenant 1 -> bumps Redis version and leaves tenant 10 intact
+    invalidate_dashboard_cache(1)
+    assert fake_redis.get("dashboard_cache_version:1") == "1"
+    assert any(k.startswith("finance_stats:10:") for k in fake_redis.store)
+    assert not any(k.startswith("finance_stats:1:") for k in fake_redis.store)
+
+    # Restore epoch bump misses even if old Redis key still exists
+    fake_redis.setex("finance_stats:1:e0:v1:None:False:UTC:2026-12-15", 60, '{"total_received": "1000.00"}')
+    db.epochs[1] = 1
+    after_restore = await get_or_compute_tenant_cached(
+        db,
+        cache_instance=cache_module.cache,
+        prefix="finance_stats",
+        tenant_id=1,
+        compute_fn=_compute_admin_t1,
+        key_parts=(None, False, "UTC", "2026-12-15"),
+    )
+    assert admin_calls == 2
+    assert after_restore["total_received"] == Decimal("600.00")
+    assert "finance_stats:1:e1:v1:None:False:UTC:2026-12-15" in fake_redis.store
+
+    # Version read failure fails closed (bypasses cache without raising)
+    fake_redis.fail_get_prefix = "dashboard_cache_version:1"
+    fail_closed_val = await get_or_compute_tenant_cached(
+        db,
+        cache_instance=cache_module.cache,
+        prefix="finance_stats",
+        tenant_id=1,
+        compute_fn=lambda: {"total_received": Decimal("777.00")},
+        key_parts=(None, False, "UTC", "2026-12-15"),
+    )
+    assert fail_closed_val["total_received"] == Decimal("777.00")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["local", "redis"])
+async def test_inflight_invalidation_and_restore_prevent_stale_cache_write(monkeypatch, mode):
+    from backend.services.cache_service import (
+        _LOCAL_TENANT_CACHE_VERSIONS,
+        epoch_cache_key,
+        get_or_compute_tenant_cached,
+    )
+
+    _LOCAL_TENANT_CACHE_VERSIONS.pop(7, None)
+    if mode == "redis":
+        fake_redis = _FakeRedis()
+        monkeypatch.setattr(cache_module.cache, "use_redis", True)
+        monkeypatch.setattr(cache_module.cache, "redis_client", fake_redis)
+    else:
+        monkeypatch.setattr(cache_module.cache, "use_redis", False)
+        monkeypatch.setattr(cache_module.cache, "redis_client", None)
+        cache_module.cache.local_cache.clear()
+
+    db = _FakeEpochDB({7: 0})
+
+    # 1. In-flight invalidation during compute suppresses cache write.
+    async def _compute_with_invalidation():
+        invalidate_dashboard_cache(7)
+        return {"total_received": "1000.00"}
+
+    stale_res = await get_or_compute_tenant_cached(
+        db,
+        cache_instance=cache_module.cache,
+        prefix="finance_stats",
+        tenant_id=7,
+        compute_fn=_compute_with_invalidation,
+        key_parts=("UTC", "2026-12-15"),
+    )
+    assert stale_res == {"total_received": "1000.00"}
+    assert cache_module.cache.get(epoch_cache_key("finance_stats", 7, 0, "v0", "UTC", "2026-12-15")) is None
+
+    # 2. In-flight restore_epoch bump during compute suppresses cache write.
+    async def _compute_with_restore():
+        db.epochs[7] = 1
+        return {"total_received": "1000.00"}
+
+    stale_restore_res = await get_or_compute_tenant_cached(
+        db,
+        cache_instance=cache_module.cache,
+        prefix="finance_stats",
+        tenant_id=7,
+        compute_fn=_compute_with_restore,
+        key_parts=("UTC", "2026-12-15"),
+    )
+    assert stale_restore_res == {"total_received": "1000.00"}
+    assert cache_module.cache.get(epoch_cache_key("finance_stats", 7, 0, "v1", "UTC", "2026-12-15")) is None
+    assert cache_module.cache.get(epoch_cache_key("finance_stats", 7, 1, "v1", "UTC", "2026-12-15")) is None
+
+    # 3. Delayed TOCTOU write to an obsolete (e0, v0) key is ignored by subsequent reads.
+    cache_module.cache.set(
+        epoch_cache_key("finance_stats", 7, 0, "v0", "UTC", "2026-12-15"),
+        {"total_received": "9999.00"},
+        expire=60,
+    )
+    fresh_res = await get_or_compute_tenant_cached(
+        db,
+        cache_instance=cache_module.cache,
+        prefix="finance_stats",
+        tenant_id=7,
+        compute_fn=lambda: {"total_received": "600.00"},
+        key_parts=("UTC", "2026-12-15"),
+    )
+    assert fresh_res == {"total_received": "600.00"}

@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.orm import Session
 
 from backend import models
+from backend.testing.ai_confirmation import confirmation_headers
 from backend.ai.agent.core import AIAgent
 from backend.ai.agent.limiter import rate_limiter
 from backend.ai.agent.state_manager import state_manager
@@ -383,6 +384,8 @@ def _t027_env_and_seed(pg_t027_env, monkeypatch, tmp_path):
             "clinical_work_items",
             "care_sessions",
             "tooth_status",
+            "doctor_commission_postings",
+            "payment_allocations",
             "payments",
             "treatments",
             "procedures",
@@ -630,6 +633,7 @@ async def _http_client_for_user(
     app.dependency_overrides[get_current_tenant_id] = _override_tenant
     try:
         async with AsyncClient(
+            event_hooks={"request": [confirmation_headers(factory, user.tenant_id)]},
             transport=ASGITransport(app=app),
             base_url="http://127.0.0.1:8000",
             headers={"Authorization": "Bearer synthetic-t027-token"},

@@ -1,5 +1,7 @@
+import AllocateCreditModal from '../modals/AllocateCreditModal';
+import { resolveExpectedClinicFileNumber } from '@/utils/patientIdentity';
 import { useState } from 'react';
-import { ArrowLeftRight, MoreVertical, Percent, Printer, RotateCcw, Trash2 } from 'lucide-react';
+import { ArrowLeftRight, Ban, MoreVertical, Percent, Printer, RotateCcw, Trash2 } from 'lucide-react';
 import { formatTreatmentTeeth } from '@/utils/toothUtils';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -41,23 +43,31 @@ const MoneyAmount = ({ value, className = '', minimumFractionDigits = 0 }) => (
 const PatientBilling = ({
     _patientId,
     patientId,
+    patient = undefined,
     history = [],
     payments = [],
     onAddPayment,
+    onVoidPayment,
     onDeletePayment,
     onPrintInvoice,
     tenantFeatures: propTenantFeatures,
 }) => {
     const { t } = useTranslation();
     const queryClient = useQueryClient();
-    const { canAdjustPatientAccount } = useFinancePermissions();
+    const { canAdjustPatientAccount, canVoidPayment } = useFinancePermissions();
+    const canVoid = canVoidPayment !== undefined ? canVoidPayment : true;
     const tenantTimezone = useTenantStore((state) => state.tenant?.timezone) || DEFAULT_TENANT_TIMEZONE;
     const [billingTab, setBillingTab] = useState('invoices');
     const [actionLoadingId, setActionLoadingId] = useState(null);
     const [adjustmentModalMode, setAdjustmentModalMode] = useState(null);
     const [voidTarget, setVoidTarget] = useState(null);
     const [voidReason, setVoidReason] = useState('');
+    const [voidPaymentTarget, setVoidPaymentTarget] = useState(null);
+    const [voidPaymentReason, setVoidPaymentReason] = useState('');
+    const [isVoidingPayment, setIsVoidingPayment] = useState(false);
 
+    const [creditReceipt, setCreditReceipt] = useState(null);
+    const fileNumber = resolveExpectedClinicFileNumber(patient);
     const effectivePatientId = patientId || _patientId;
     const { data: queriedFeatures = [] } = useTenantFeatures();
     const effectiveFeatures = propTenantFeatures || queriedFeatures || [];
@@ -77,6 +87,7 @@ const PatientBilling = ({
     const charges = chargesResponse?.data?.data?.charges || chargesResponse?.data?.charges || [];
 
     const invoiceMutation = useMutation({
+        networkMode: 'always',
         mutationFn: ({ chargeId, versionId }) =>
             invoiceClinicalCharge(chargeId, { expected_version_id: versionId }),
         onSuccess: () => {
@@ -91,6 +102,7 @@ const PatientBilling = ({
     });
 
     const voidMutation = useMutation({
+        networkMode: 'always',
         mutationFn: ({ chargeId, versionId }) =>
             voidClinicalCharge(chargeId, { expected_version_id: versionId }),
         onSuccess: () => {
@@ -114,7 +126,7 @@ const PatientBilling = ({
     };
 
     const propTreatments = history.reduce((acc, curr) => acc + (Number(curr.cost || 0) - Number(curr.discount || 0)), 0);
-    const propPayments = payments.reduce((acc, curr) => acc + Number(curr.amount || 0), 0);
+    const propPayments = payments.reduce((acc, curr) => acc + (curr.is_voided ? 0 : Number(curr.amount || 0)), 0);
     const adjustmentsSummary = adjustmentsData?.summary;
     const adjustmentsList = Array.isArray(adjustmentsData?.adjustments) ? adjustmentsData.adjustments : [];
 
@@ -146,6 +158,20 @@ const PatientBilling = ({
               net_invoiced: totalTreatments,
               net_paid: totalPayments,
           };
+
+    const handleConfirmVoidPayment = async () => {
+        if (!voidPaymentTarget || !onVoidPayment) return;
+        setIsVoidingPayment(true);
+        try {
+            await onVoidPayment(voidPaymentTarget.id, voidPaymentReason.trim() || null);
+            setVoidPaymentTarget(null);
+            setVoidPaymentReason('');
+        } catch {
+            // Keep modal open on failure; caller displays toast feedback.
+        } finally {
+            setIsVoidingPayment(false);
+        }
+    };
 
     const handleConfirmVoidAdjustment = async () => {
         if (!voidTarget) return;
@@ -450,19 +476,61 @@ const PatientBilling = ({
                                 {payments.map(item => (
                                     <tr key={item.id} className="hover:bg-surface-hover/50 transition-colors">
                                         <td className="p-3.5 whitespace-nowrap font-mono text-xs font-semibold text-text-secondary tabular-nums">
-                                            #{item.receipt_number ?? item.id}
+                                            <div className="flex items-center gap-2">
+                                                <span>#{item.receipt_number ?? item.id}</span>
+                                                {item.is_voided && (
+                                                    <span
+                                                        data-testid={`patient-payment-voided-${item.id}`}
+                                                        className="rounded-control border border-rose-200 bg-rose-50 px-1.5 py-0.5 font-sans text-[11px] font-bold text-rose-700 dark:border-rose-900/50 dark:bg-rose-950/30 dark:text-rose-300"
+                                                    >
+                                                        {t('finance.payments.voided_badge', 'ملغي')}
+                                                    </span>
+                                                )}
+                                            </div>
                                         </td>
                                         <td className="p-3.5 whitespace-nowrap text-sm text-text-secondary tabular-nums">{formatClinicDate(item.date, { timeZone: tenantTimezone })}</td>
-                                        <td className="p-3.5 font-semibold text-emerald-700 dark:text-emerald-400 text-base tabular-nums"><MoneyAmount value={item.amount} /></td>
+                                        <td className={`p-3.5 font-semibold text-base tabular-nums ${item.is_voided ? 'text-text-muted line-through' : 'text-emerald-700 dark:text-emerald-400'}`}><MoneyAmount value={item.amount} /></td>
                                         <td className="p-3.5 whitespace-nowrap text-xs font-medium text-text-secondary">
                                             <span className="inline-flex rounded-control border border-border bg-surface-subtle px-2 py-0.5">
                                                 {getPaymentMethodLabel(item.payment_method, t)}
                                             </span>
                                         </td>
-                                        <td className="p-3.5 text-sm text-text-secondary">{item.notes || '-'}</td>
+                                        <td className="p-3.5 text-sm text-text-secondary">
+                                            <div className="space-y-0.5">
+                                                <span>{item.notes || '-'}</span>
+                                                {item.is_voided && item.void_reason && (
+                                                    <span className="block text-xs text-rose-600 dark:text-rose-400">
+                                                        {item.void_reason}
+                                                    </span>
+                                                )}
+                                            </div>
+                                        </td>
                                         <td className="p-3.5">
-                                            {onDeletePayment && (
+                                            {item.is_voided ? (
+                                                <span className="text-xs font-medium text-text-muted">
+                                                    {t('finance.payments.voided_badge', 'ملغي')}
+                                                </span>
+                                            ) : onVoidPayment && canVoid ? (
+                                                <button
+                                                    type="button"
+                                                    data-testid={`void-payment-${item.id}`}
+                                                    aria-label={t('finance.payments.void_payment', 'إلغاء سند التحصيل')}
+                                                    title={t('finance.payments.void_payment', 'إلغاء سند التحصيل')}
+                                                    onClick={() => {
+                                                        setVoidPaymentTarget(item);
+                                                        setVoidPaymentReason('');
+                                                    }}
+                                                    className="p-2 text-text-muted hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-control transition-colors"
+                                                >
+                                                    <Ban size={15} />
+                                                </button>
+                                            ) : onDeletePayment ? (
                                                 <button type="button" onClick={() => onDeletePayment(item.id)} className="p-2 text-text-muted hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-control transition-colors"><Trash2 size={15} /></button>
+                                            ) : null}
+                                            {!item.is_voided && onVoidPayment && canVoidPayment && fileNumber !== undefined && (
+                                                <Button type="button" variant="secondary" onClick={() => setCreditReceipt(item)}>
+                                                    {t('allocateCredit.title')}
+                                                </Button>
                                             )}
                                         </td>
                                     </tr>
@@ -585,9 +653,72 @@ const PatientBilling = ({
                 isOpen={Boolean(adjustmentModalMode)}
                 mode={adjustmentModalMode || 'general_discount'}
                 patientId={effectivePatientId}
+                patient={patient}
                 summary={modalSummary}
                 onClose={() => setAdjustmentModalMode(null)}
             />
+
+            {creditReceipt && Number(creditReceipt.patient_id) === Number(effectivePatientId) && (
+                <AllocateCreditModal payment={creditReceipt} patientId={effectivePatientId}
+                    fileNumber={fileNumber} history={history} timeZone={tenantTimezone}
+                    onClose={() => setCreditReceipt(null)} />
+            )}
+            <Modal
+                isOpen={Boolean(voidPaymentTarget)}
+                onClose={() => {
+                    if (isVoidingPayment) return;
+                    setVoidPaymentTarget(null);
+                    setVoidPaymentReason('');
+                }}
+                title={t('finance.payments.confirm_void_title', 'تأكيد إلغاء سند التحصيل؟')}
+                size="sm"
+            >
+                <div className="space-y-4">
+                    {voidPaymentTarget && (
+                        <p className="font-mono text-xs font-bold text-text-secondary tabular-nums">
+                            #{voidPaymentTarget.receipt_number ?? voidPaymentTarget.id}
+                        </p>
+                    )}
+                    <p className="text-sm text-slate-600 dark:text-slate-300">
+                        {t(
+                            'finance.payments.confirm_void_desc',
+                            'سيتم إلغاء السند مع الاحتفاظ برقمه للسجل التدقيقي وإرجاع المبلغ لذمة المريض والأقساط المرتبطة فوراً.',
+                        )}
+                    </p>
+                    <Input
+                        data-testid="void-payment-reason-input"
+                        label={t('finance.payments.void_reason_label', 'سبب الإلغاء (اختياري)')}
+                        value={voidPaymentReason}
+                        onChange={(e) => setVoidPaymentReason(e.target.value)}
+                        placeholder={t('finance.payments.void_reason_placeholder', 'أدخل سبب الإلغاء...')}
+                        disabled={isVoidingPayment}
+                    />
+                    <div className="flex justify-end gap-2">
+                        <Button
+                            type="button"
+                            variant="secondary"
+                            disabled={isVoidingPayment}
+                            onClick={() => {
+                                setVoidPaymentTarget(null);
+                                setVoidPaymentReason('');
+                            }}
+                        >
+                            {t('common.cancel', 'Cancel')}
+                        </Button>
+                        <Button
+                            type="button"
+                            variant="danger"
+                            data-testid="confirm-void-payment-btn"
+                            disabled={isVoidingPayment}
+                            onClick={handleConfirmVoidPayment}
+                        >
+                            {isVoidingPayment
+                                ? t('finance.payments.voiding', 'جاري الإلغاء...')
+                                : t('finance.payments.confirm_void_btn', 'تأكيد الإلغاء')}
+                        </Button>
+                    </div>
+                </div>
+            </Modal>
 
             <Modal
                 isOpen={Boolean(voidTarget)}
