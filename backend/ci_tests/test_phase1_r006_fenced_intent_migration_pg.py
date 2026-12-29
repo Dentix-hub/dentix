@@ -681,3 +681,51 @@ def test_r006_real_restore_fences_pending_preserves_old_epoch_refuses_stale_repl
             await _dispose_engines()
 
     _run_async(_run())
+
+
+def test_upgrade_financial_policies_at_existing_head_preserves_tenant_boundary():
+    """A fresh create_all never exercises the policies installed by 20261226a007."""
+    tables = [
+        "payment_allocations", "commission_period_locks",
+        "doctor_compensation_policies", "doctor_commission_postings",
+    ]
+    with DisposablePostgresCluster(preferred_major=15, require_major=15) as cluster:
+        cluster.run_migrations()
+        cfg = _alembic_cfg(cluster.owner_url)
+        command.downgrade(cfg, "20261226a006")
+        command.upgrade(cfg, "head")
+        assert _fetch_alembic_version(cluster.owner_url) == HEAD_REV
+        cluster.provision_restricted_roles()
+        a = _seed_clinic(cluster.system_url, tag="upgrade_a")["tenant_id"]
+        b = _seed_clinic(cluster.system_url, tag="upgrade_b")["tenant_id"]
+        with psycopg2.connect(cluster.owner_url) as conn, conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO commission_period_locks (tenant_id,period_month,is_closed,closed_at) "
+                "VALUES (%s,'2026-01',TRUE,NOW())", (a,),
+            )
+        # Production preflight must repair a DB already at head, without a restamp.
+        cluster.run_migrations()
+        with psycopg2.connect(cluster.app_url) as conn, conn.cursor() as cur:
+            cur.execute(
+                "SELECT tablename,qual,with_check FROM pg_policies "
+                "WHERE schemaname=current_schema() AND tablename=ANY(%s)", (tables,),
+            )
+            policies = cur.fetchall()
+            assert {row[0] for row in policies} == set(tables)
+            for table, using, check in policies:
+                for expr in (using, check):
+                    assert "rls.tenant_id" in expr and "app." not in expr, (table, expr)
+            cur.execute("SELECT set_config('rls.tenant_id',%s,true)", (str(a),))
+            cur.execute("SELECT period_month FROM commission_period_locks WHERE tenant_id=%s", (a,))
+            assert cur.fetchall() == [("2026-01",)]
+            cur.execute("SELECT set_config('rls.tenant_id',%s,true)", (str(b),))
+            cur.execute("SELECT period_month FROM commission_period_locks WHERE tenant_id=%s", (a,))
+            assert cur.fetchall() == []
+            insert = (
+                "INSERT INTO commission_period_locks (tenant_id,period_month,is_closed,closed_at) "
+                "VALUES (%s,'2026-02',TRUE,NOW())"
+            )
+            cur.execute(insert, (b,))
+            with pytest.raises(psycopg2.errors.InsufficientPrivilege):
+                cur.execute(insert, (a,))
+            conn.rollback()
