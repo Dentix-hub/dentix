@@ -2,6 +2,31 @@
 
 Base `269cf3fc43985211fd506533130e8b3cfdf375b8` on staging. All three slices are HIGH_RISK. Synthetic users and isolated PostgreSQL 15.20 databases only. Upgrade coverage ran production migrations through b1347841 and 344a6304, then the candidate. Browser tests used Chromium with the built frontend and real FastAPI. No schema, ledger rules, commission rules, production data or CI changes. Results from overlapping suites must not be added together.
 
+## Final local run on `b6f981fd`
+
+The application and tests stayed unchanged throughout this run. The two full suites each exited 1. The coverage threshold passed. The candidate still needs a release decision on the failures below.
+
+| Command or group | Result |
+| --- | --- |
+| Full backend, disposable PostgreSQL 15, CI threshold 52% | 3,205 passed, 1 failed, 2 skipped. Coverage 83.99% across 128,515 executable lines. |
+| Full Vitest in a single worker | 2,001 passed, 1 failed, 0 skipped across 267 files. |
+| Additional restricted-role PostgreSQL checks | 47 passed with no skips, exit 0. Includes cross-tenant access, clinical concurrency, Google callback, Drive backup, restore gating and lab operations. |
+| Additional upgraded PostgreSQL checks | 9 passed with no skips, exit 0. Includes inventory locking, costing, lab accounting, commissions, payroll, restore and voids. |
+| Additional upgraded Chromium checks | 15 passed with no skips, exit 0. Commission 4, clinical safety 5, patient position 3 and payment void 3. |
+
+- The backend failure came from `test_provider_capacity_t018.py::test_pg_durable_pending_settlement_recovers_across_services_sync_and_async`. The async minute window recorded 120 input tokens where 14 were expected. With coverage enabled, the isolated test instead reached the 0.12-second synchronous deadline on both the base and candidate. The timing failure is reproducible on the base. That alone does not establish the cause of the token discrepancy. Track it separately. Running the complete provider test file with coverage on the base gave 22 passes and one deadline failure. On the candidate without coverage, all 23 passed. The provider code and test are unchanged.
+- The auth refresh test has an existing skip for unavailable client host tracking in TestClient. The material-category isolation test requires a separate system database URL and passed in a dedicated restricted-role PG15 run.
+- In `MaterialConsumptionPanel.test.jsx`, incrementing a direct material produced an undefined quantity instead of 2. Both tests in that file passed when rerun unchanged, exit 0. The inventory panel and its test have no diff from the base. Recheck that interaction on staging.
+
+Additional local command targets, using the existing disposable test harnesses and the upgrade sequence above, were as follows.
+
+```sh
+python scripts/ops/run_pg15_pytest.py -- backend/ci_tests/{test_auth_cookie_flow_http,test_child_tenant_rls_postgres,test_clinical_commands_concurrency_postgres,test_clinical_projection_coverage_rls_postgres,test_clinic_google_callback_pg,test_cross_tenant_http_postgres,test_drive_backup_operations_pg,test_google_oauth_attempt_rls,test_lab_payment_concurrency_postgres,test_restore_transaction_gate_pg,test_tenant_data_operations_rls,test_treatment_lab_atomic_pg}.py
+python scripts/ops/run_pg15_pytest.py -- backend/ci_tests/{test_pr14_inventory_locks_pg,test_pr15_costing_waste_and_sessions_pg,test_pr16_accounting_and_labs_pg,test_pr17_commissions_and_allocations_pg,test_pr18_payroll_and_fees_pg,test_pr19_full_restore_and_recovery_pg,test_r005_payment_void_pg}.py
+python scripts/ops/run_real_app_e2e.py frontend/e2e/{phase1-commission-regressions,phase1-r009-clinical-safety,pr439-r012-patient-position,r005-payment-void}.spec.ts
+npm --prefix frontend test -- --maxWorkers=1 src/features/inventory/MaterialConsumptionPanel.test.jsx
+```
+
 ## Findings before the fix
 
 - BUG-01 failed 7 of 25 component checks. The owner saw 750 due. The financial receptionist requested treatment data despite lacking clinical read access. The summary API already returned the right totals.
@@ -48,7 +73,7 @@ Temporary probes used the built Arabic UI with independent synthetic clinics. No
 - BUG-13. The Arabic prompt passed the browser's 15-second response observation window. The local backend logged 39.73 seconds for the send request. The final HTTP status and a successful external provider response were not established. Verify on the authorized staging configuration.
 - BUG-14/15. The model accepts date and ignores payment_date. The closed-period PostgreSQL tests and dedicated local 2FA enrollment and login check passed. The historic date posting still needs reconciliation.
 
-## Local verification detail
+## Earlier verification during implementation
 
 All results below are local. Exit codes refer to the named runs. Tests that overlap several groups are counted separately.
 
@@ -81,11 +106,11 @@ python -m pytest backend/tests/ -o addopts= --cov=backend --cov-report=term --co
 
 ### Backend run interruption and retries
 
-The initial process stopped after 3,073 of 3,208 collected cases. The progress log recorded 2,972 passes, six failures, 93 errors and two skips. The process did not produce an exit code or a coverage verdict. The 52% coverage gate remains unverified.
+The initial process stopped after 3,073 of 3,208 collected cases. The progress log recorded 2,972 passes, six failures, 93 errors and two skips. The process did not produce an exit code or a coverage verdict. The final run above supersedes this partial result.
 
 - A fresh test database with the required test-name marker and CI-compatible encryption settings resolved the fixture errors. Two targeted groups passed 73/73 and 30/30.
 - The unregistered document test module triggered the existing test inventory check. All document assertions now run under test_drive_images_pg.py. Both fresh and upgraded runs passed 20/20.
 - A continuation run included all remaining files, the inventory check, auth flow and provider capacity tests. It returned 182 passed, one failed and one skipped, exit 1. The provider capacity case exceeded its 0.12-second deadline and passed unchanged by itself, exit 0.
 - The material category RLS test initially lacked a system database URL and passed with the restricted-role PG15 runner. The existing refresh-token test is marked skipped because TestClient lacks the request client host needed for UserSession tracking. No skip was added.
 
-These reruns cover the observed failures and remaining files. A clean uninterrupted full result and coverage report are still pending.
+The final run above completed with coverage enabled and one backend failure.
