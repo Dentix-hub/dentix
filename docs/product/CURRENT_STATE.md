@@ -2,6 +2,7 @@
 # DENTIX Current State Card
 Updated by the executor at the end of every task PR (max 10 lines changed). New Claude/Argon chats start from this file.
 
+- BUG-05 · Receipts appear only after server confirmation. Verified offline submission, two-tab installment totals and dropped-response replay from all three payment screens locally. Three reported historical transactions still require scoped read-only reconciliation.
 - BUG-01 · The patient record uses the authorized account summary. A financial receptionist without clinical read saw 750 due and made no treatment request in local Chromium with PG15. No server permissions changed.
 - PR #440 acceptance follow-up · Forward migration `20261230a001` (with matching PostgreSQL preflight defense-in-depth) repairs the four legacy financial tenant policies created during upgrades through `20261226a007`. Synced with `staging` (`#441`), updated head pins/archive compatibility (`20261229a001` preserved), and fixed wrapped `LabServiceError` handling in the lab concurrency test. Verified locally on PG15 (`ruff`/diff clean; 84p/14s SQLite unit+lineage; 16/16 PG15 roundtrip+preflight+lab concurrency x5; 23/23 PG15 CI suites). Staging trace correlation and live AI provider acceptance remain open.
 - Web remediation for PR438 (2026-12-29). Local checks passed for 298 PostgreSQL tests and 99 browser tests. Migrations 20261228a001 and 20261229a001 protect restore fencing and number issuance. Offline financial submissions require an explicit retry. Staging verification pending.

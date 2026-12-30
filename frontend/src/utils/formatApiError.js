@@ -38,6 +38,32 @@ export function formatApiError(error, fallback = 'Request failed') {
         typeof document !== 'undefined' &&
         (document.documentElement?.dir === 'rtl' || document.documentElement?.lang?.startsWith('ar'));
 
+    const errorOperation = error?.financialOperation ?? error?.unresolvedOperation?.operation ?? null;
+    const isPaymentCreateError = errorOperation === 'payment.create';
+
+    if (error?.isOfflineWriteBlock === true || error?.code === 'OFFLINE_WRITE_BLOCKED') {
+        if (isPaymentCreateError) {
+            return isRtl
+                ? 'لا يوجد اتصال بالإنترنت — لم تُرسل الدفعة. تم الاحتفاظ بالبيانات ويمكنك إعادة الإرسال يدويًا بعد عودة الاتصال.'
+                : 'You are offline — the payment was not sent. Your inputs were preserved so you can submit manually after reconnecting.';
+        }
+        return isRtl
+            ? 'لا يوجد اتصال بالإنترنت — لم يتم إرسال التغييرات ولم يتم فقدان بياناتك. أعد المحاولة بعد عودة الاتصال.'
+            : 'You are offline — your change was not sent and no data was lost. Retry once the connection returns.';
+    }
+
+    if (error?.isPaymentRetryPayloadMismatch === true || error?.code === 'payment_retry_payload_mismatch') {
+        return isRtl
+            ? 'لا يمكن تعديل بيانات دفعة نتيجتها غير مؤكدة تحت نفس مفتاح الإرسال — أعد المحاولة بنفس البيانات الأصلية أو راجع سجل الإيصالات أولاً.'
+            : 'Cannot change details while retrying an uncertain payment under the same Idempotency-Key — retry with the exact original details or check receipts first.';
+    }
+
+    if (isPaymentCreateError && error?.outcomeUncertain === true) {
+        return isRtl
+            ? 'نتيجة التحصيل غير مؤكدة — قد تكون الدفعة سُجّلت على الخادم. تحقق من السجل أو أعد المحاولة بنفس البيانات دون إنشاء دفعة مكررة.'
+            : 'Payment outcome is uncertain — the payment may already have been recorded on the server. Check the receipts or retry with the same details without creating a duplicate.';
+    }
+
     if (error?.isRestoreEpochUnavailable || error?.code === 'restore_epoch_unavailable') {
         return isRtl
             ? 'تعذّر التحقق من نسخة بيانات العيادة من الخادم — يرجى تحديث الصفحة والمحاولة مرة أخرى.'

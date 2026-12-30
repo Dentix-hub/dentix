@@ -7,6 +7,12 @@ import { formatApiError } from '@/utils/formatApiError';
 import { resolveExpectedClinicFileNumber } from '@/utils/patientIdentity';
 import { attachFinancialOpOptions } from '@/api/billing';
 import {
+    capturePaymentCommitScope,
+    getPaymentCommitScope,
+    getPostCommitRefreshStatus,
+    matchesPaymentCommitScope,
+} from '@/features/finance/utils/paymentPostCommitRefresh';
+import {
     updatePatient,
     deleteTreatment,
     uploadAttachment,
@@ -174,6 +180,8 @@ export function usePatientRecordActions({
     }, [navigate, id]);
 
     const handleSavePayment = useCallback(async (data, opOptions = undefined) => {
+        const originatingId = id;
+        const originatingScope = capturePaymentCommitScope();
         const expectedClinicFileNumber = resolveExpectedClinicFileNumber(patient);
         if (expectedClinicFileNumber === undefined) {
             const msg = t('finance.payments.error_patient_identity_unloaded', 'تعذّر التحقق من رقم ملف المريض — يرجى تحديث الصفحة والمحاولة مرة أخرى');
@@ -183,17 +191,62 @@ export function usePatientRecordActions({
         try {
             const payload = {
                 ...data,
-                patient_id: parseInt(id, 10),
+                patient_id: parseInt(originatingId, 10),
                 expected_clinic_file_number: expectedClinicFileNumber,
             };
             if (opOptions && typeof opOptions === 'object') {
                 attachFinancialOpOptions(payload, opOptions);
             }
-            await createPaymentMutate(payload);
+            const response = await createPaymentMutate(payload);
+            const refreshStatus = getPostCommitRefreshStatus(response);
+            const responseScope = getPaymentCommitScope(response) ?? originatingScope;
+            const isStaleContext = (
+                Boolean(refreshStatus?.staleScope)
+                || !matchesPaymentCommitScope(responseScope)
+                || !isMountedRef.current
+                || String(currentPatientIdRef.current) !== String(originatingId)
+            );
+            if (isStaleContext) {
+                return response;
+            }
+            if (refreshStatus && refreshStatus.ok === false) {
+                toast.info(
+                    t(
+                        'finance.payments.confirmed_refresh_failed_toast',
+                        'تم تأكيد الدفعة، لكن تعذّر تحديث الأرقام — أعد تحميل الأرقام دون إعادة التحصيل',
+                    ),
+                );
+                return response;
+            }
             setIsPaymentModalOpen(false);
             toast.success(t('finance.pay_success', 'تم الدفع بنجاح'));
+            return response;
         } catch (error) {
-            toast.error(formatApiError(error, t('patient_details.alerts.payment_save_fail')));
+            if (
+                !matchesPaymentCommitScope(originatingScope)
+                || !isMountedRef.current
+                || String(currentPatientIdRef.current) !== String(originatingId)
+            ) {
+                throw error;
+            }
+            const errorForFormat = (
+                error
+                && typeof error === 'object'
+                && !error.financialOperation
+                && !error.unresolvedOperation?.operation
+                && (error.isOfflineWriteBlock === true || error.code === 'OFFLINE_WRITE_BLOCKED' || error.outcomeUncertain === true)
+            )
+                ? Object.assign(Object.create(Object.getPrototypeOf(error)), error, {
+                    message: error.message,
+                    financialOperation: 'payment.create',
+                })
+                : error;
+            const message = formatApiError(errorForFormat, t('patient_details.alerts.payment_save_fail'));
+            if (error?.outcomeUncertain === true) {
+                toast.info(message);
+            } else {
+                toast.error(message);
+            }
             throw error;
         }
     }, [id, patient, createPaymentMutate, setIsPaymentModalOpen, t]);

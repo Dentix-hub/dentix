@@ -4,6 +4,12 @@ import * as billingApi from '@/api/billing';
 import { parseExplicitFileNumberParam } from '../../patient-accounts/hooks/usePatientAccounts';
 import { queryKeys } from '@/lib/queryClient';
 import { financeKeys } from '../../queryKeys';
+import {
+    attachPostCommitRefreshStatus,
+    extractPaymentReceipt,
+    refreshAfterConfirmedPayment,
+    upsertConfirmedPaymentInCache,
+} from '../../utils/paymentPostCommitRefresh';
 
 const positiveIntParam = (value) => {
     if (!value) return null;
@@ -158,7 +164,17 @@ export function usePayments(pageSize = 20) {
     const createMutation = useMutation({
         networkMode: 'always',
         mutationFn: (data) => billingApi.createPayment(data),
-        onSuccess: invalidatePaymentTruth,
+        onSuccess: async (response, variables) => {
+            const receipt = extractPaymentReceipt(response);
+            const targetPatientId = variables?.patient_id ?? receipt?.patient_id ?? null;
+            upsertConfirmedPaymentInCache(queryClient, targetPatientId, receipt);
+            const refreshStatus = await refreshAfterConfirmedPayment(queryClient, {
+                patientId: targetPatientId,
+                includeAllPatientQueries: true,
+                receipt,
+            });
+            attachPostCommitRefreshStatus(response, refreshStatus);
+        },
     });
 
     const voidMutation = useMutation({
