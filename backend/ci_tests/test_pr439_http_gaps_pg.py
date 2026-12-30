@@ -16,7 +16,7 @@ import json
 import os
 import sys
 import uuid
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 
@@ -667,3 +667,187 @@ def test_t019_http_finance_lookup_finance_only_role_cross_clinic_files(pg15_env)
             await unauth.aclose()
 
     _run_async(_run())
+
+
+async def _create_acceptance_patient(client):
+    res = await client.post(
+        "/api/v1/patients",
+        json={"name": "Acceptance Synthetic", "phone": "01111111101"},
+    )
+    assert res.status_code in (200, 201), res.text
+    return res.json()["data"]
+
+
+def test_equal_length_phone_search(pg15_env):
+    clinic = _seed_clinic(pg15_env["system_url"], tag="qa_phone")
+
+    async def verify():
+        client, _ = await _login_client(clinic["admin_username"])
+        try:
+            patient = await _create_acceptance_patient(client)
+            for path in ("directory", "search", "finance-lookup"):
+                for number in ("01111111101", "٠١١١١١١١١٠١", "۰۱۱۱۱۱۱۱۱۰۱"):
+                    response = await client.get(
+                        "/api/v1/patients/" + path, params={"q": number}
+                    )
+                    assert response.status_code == 200, response.text
+                    assert [row["id"] for row in response.json()["data"]] == [
+                        patient["id"]
+                    ], (path, number)
+        finally:
+            await client.aclose()
+
+    _run_async(verify())
+
+
+def test_close_without_body_and_reject_backdated_receipt(pg15_env):
+    clinic = _seed_clinic(pg15_env["system_url"], tag="qa_close", tz="Africa/Cairo")
+
+    async def verify():
+        client, csrf = await _login_client(clinic["admin_username"])
+        try:
+            patient = await _create_acceptance_patient(client)
+            for _ in range(2):
+                closed = await client.post(
+                    "/api/v1/accounting/period-locks/2026-01/close"
+                )
+                assert closed.status_code == 200, closed.text
+                assert closed.json()["data"]["is_closed"] is True
+            body = dict(
+                patient_id=patient["id"],
+                expected_clinic_file_number=patient["clinic_file_number"],
+                amount="125",
+            )
+            for month, status in (("01", 409), ("02", 200)):
+                r = await client.post(
+                    "/api/v1/payments",
+                    headers=_v2_headers(csrf_token=csrf),
+                    json=dict(body, date=f"2026-{month}-15T12:00:00Z"),
+                )
+                assert r.status_code == status, r.text
+                if status == 409:
+                    assert r.json()["detail"]["code"] == "payment_period_closed"
+            assert _restricted_read(
+                pg15_env["app_url"],
+                clinic["tenant_id"],
+                "SELECT date,amount FROM payments WHERE tenant_id=%s AND patient_id=%s",
+                (clinic["tenant_id"], patient["id"]),
+            ) == [(datetime(2026, 2, 15, 12), Decimal("125"))]
+        finally:
+            await client.aclose()
+
+    _run_async(verify())
+
+
+@pytest.mark.parametrize("with_policy", [False, True])
+def test_invoice_default_dates_replay_and_installments(pg15_env, with_policy):
+    clinic = _seed_clinic(
+        pg15_env["system_url"],
+        tag="qa_invoice",
+        tz="Africa/Cairo",
+        installments_enabled=True,
+    )
+
+    async def verify():
+        client, csrf = await _login_client(clinic["admin_username"])
+        try:
+            patient = await _create_acceptance_patient(client)
+            if with_policy:
+                r = await client.post(
+                    "/api/v1/accounting/doctor-policies",
+                    json=dict(
+                        doctor_id=clinic["doctor_id"],
+                        model="earned_allocations",
+                        rate="0.30",
+                        effective_from="2020-01-01",
+                        policy_ref="qa",
+                    ),
+                )
+                assert r.status_code == 200, r.text
+            r = await client.post(
+                "/api/v1/treatments",
+                json=dict(
+                    patient_id=patient["id"],
+                    doctor_id=clinic["doctor_id"],
+                    procedure="Check",
+                    cost=1000,
+                ),
+            )
+            assert r.status_code in (200, 201), r.text
+            identity = dict(
+                patient_id=patient["id"],
+                expected_clinic_file_number=patient["clinic_file_number"],
+            )
+            headers = _v2_headers(csrf_token=csrf)
+            receipts = set()
+            for _ in range(2):
+                r = await client.post(
+                    "/api/v1/payments",
+                    headers=headers,
+                    json=dict(identity, amount="50"),
+                )
+                assert r.status_code == 200, r.text
+                receipts.add(r.json()["data"]["id"])
+            assert len(receipts) == 1
+            r = await client.post(
+                "/api/v1/payments",
+                headers=_v2_headers(csrf_token=csrf),
+                json=dict(identity, amount="50"),
+            )
+            assert r.status_code == 200, r.text
+            # 1000 - 50 - 50 = 900 outstanding. Twelve installments of 75.
+            r = await client.post(
+                "/api/v1/installments/plans",
+                headers=_v2_headers(csrf_token=csrf),
+                json=dict(
+                    patient_id=patient["id"],
+                    title="Synthetic",
+                    total_amount="900",
+                    down_payment="0",
+                    num_installments=12,
+                    first_due_date=(date.today() + timedelta(days=30)).isoformat(),
+                ),
+            )
+            assert r.status_code == 200, r.text
+            plan = r.json()["data"]
+            regular = [item for item in plan["items"] if not item["is_down_payment"]]
+            assert len(regular) == 12
+            headers = _v2_headers(csrf_token=csrf)
+            for _ in range(2):
+                r = await client.post(
+                    f"/api/v1/installments/plans/{plan['id']}/collect",
+                    headers=headers,
+                    json=dict(
+                        amount="75",
+                        allocations=[
+                            dict(installment_item_id=regular[0]["id"], amount="75")
+                        ],
+                    ),
+                )
+                assert r.status_code == 200, r.text
+            response = await client.get(
+                f"/api/v1/installments/patients/{patient['id']}"
+            )
+            saved = response.json()["data"]["plans"][0]
+            assert Decimal(str(saved["paid_amount"])) == Decimal("75")
+            assert Decimal(str(saved["remaining_amount"])) == Decimal("825")
+            tid = clinic["tenant_id"]
+            assert _restricted_read(
+                pg15_env["app_url"],
+                tid,
+                "SELECT amount FROM payments WHERE tenant_id=%s AND patient_id=%s ORDER BY id",
+                (tid, patient["id"]),
+            ) == [(Decimal("50"),), (Decimal("50"),), (Decimal("75"),)]
+            before = datetime.now(timezone.utc).replace(tzinfo=None)
+            r = await client.post(
+                "/api/v1/patient-adjustments/refund",
+                headers=_v2_headers(csrf_token=csrf),
+                json=dict(identity, amount="25"),
+            )
+            assert r.status_code == 200, r.text
+            instant = datetime.fromisoformat(r.json()["data"]["date"])
+            assert before <= instant <= datetime.now(timezone.utc).replace(tzinfo=None)
+        finally:
+            await client.aclose()
+
+    _run_async(verify())

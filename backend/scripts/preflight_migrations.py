@@ -1752,12 +1752,26 @@ def _repair_postgresql_rls_policies(connection) -> None:
                 alter_clauses text;
             BEGIN
                 FOR policy_row IN
-                    SELECT tablename, policyname, qual, with_check
+                    SELECT tablename, policyname, cmd, qual, with_check
                       FROM pg_policies
                      WHERE schemaname = current_schema()
                        AND (
                            COALESCE(qual, '') LIKE '%rls.bypass_rls%'
                            OR COALESCE(with_check, '') LIKE '%rls.bypass_rls%'
+                           -- 20261226a007 used legacy app.* settings on upgrades.
+                           -- Match only its named policies; preserve other restrictions.
+                           OR (
+                               tablename IN ('payment_allocations', 'commission_period_locks',
+                                             'doctor_compensation_policies', 'doctor_commission_postings')
+                               AND policyname = 'tenant_isolation_' || tablename
+                               AND cmd = 'ALL'
+                               AND (
+                                   COALESCE(qual, '') LIKE '%app.current_tenant_id%'
+                                   OR COALESCE(with_check, '') LIKE '%app.current_tenant_id%'
+                                   OR COALESCE(qual, '') LIKE '%app.bypass_rls%'
+                                   OR COALESCE(with_check, '') LIKE '%app.bypass_rls%'
+                               )
+                           )
                        )
                 LOOP
                     IF policy_row.tablename = 'notifications' THEN
@@ -2610,6 +2624,10 @@ def _verify_postgresql_rls(engine, tables: Iterable[str]) -> list[str]:
                                  AND (
                                      COALESCE(p.qual, '') LIKE '%rls.bypass_rls%'
                                      OR COALESCE(p.with_check, '') LIKE '%rls.bypass_rls%'
+                                     OR COALESCE(p.qual, '') LIKE '%app.bypass_rls%'
+                                     OR COALESCE(p.with_check, '') LIKE '%app.bypass_rls%'
+                                     OR COALESCE(p.qual, '') LIKE '%app.current_tenant_id%'
+                                     OR COALESCE(p.with_check, '') LIKE '%app.current_tenant_id%'
                                  )
                            ) AS no_application_bypass
                     FROM pg_class c

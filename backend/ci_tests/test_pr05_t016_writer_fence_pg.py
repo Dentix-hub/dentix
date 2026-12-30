@@ -54,7 +54,7 @@ from scripts.ops.synthetic_pg_harness import (
 )
 
 PREV_REV = "20261228a001"
-HEAD_REV = "20261229a001"
+HEAD_REV = "20261230a001"
 ARCHIVE_KEY = b"6" * 32
 ARCHIVE_KEYS = {"current": ARCHIVE_KEY}
 ARCHIVE_INSTALL = "synth-t016-fence"

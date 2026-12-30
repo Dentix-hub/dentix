@@ -45,7 +45,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 ALEMBIC_INI_PATH = PROJECT_ROOT / "backend" / "alembic.ini"
 PREV_REV = "20261226a007"
 R006_REV = "20261228a001"
-HEAD_REV = "20261229a001"
+HEAD_REV = "20261230a001"
 CONSTRAINT_NAME = "ck_financial_intents_status_valid"
 
 
@@ -208,7 +208,7 @@ def test_r006_migration_upgrade_from_20261226a007_preserves_schema_data_rls_and_
         cluster.provision_restricted_roles()
         owner_url = cluster.owner_url
 
-        # 1) Fresh bootstrap sits at 20261229a001 with validated CHECK and zero drift.
+        # 1) Fresh bootstrap sits at 20261230a001 with validated CHECK and zero drift.
         assert _fetch_alembic_version(owner_url) == HEAD_REV
         validated, condef = _fetch_status_constraint(owner_url)
         assert validated is True
@@ -216,7 +216,7 @@ def test_r006_migration_upgrade_from_20261226a007_preserves_schema_data_rls_and_
         drift_fresh = _run_drift_check(owner_url)
         assert drift_fresh.returncode == 0, drift_fresh.stderr + drift_fresh.stdout
 
-        # Health readiness accepts current head 20261229a001 and rejects old 20261228a001 / 20261226a007.
+        # Health readiness accepts current head 20261230a001 and rejects old 20261228a001 / 20261226a007.
         async def _check_health() -> None:
             engine = create_async_engine(_async_pg_url(owner_url), connect_args={"ssl": False})
             maker = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
@@ -681,3 +681,82 @@ def test_r006_real_restore_fences_pending_preserves_old_epoch_refuses_stale_repl
             await _dispose_engines()
 
     _run_async(_run())
+
+
+def test_upgrade_financial_policies_at_existing_head_preserves_tenant_boundary(monkeypatch):
+    """Verify both raw Alembic upgrade (20261230a001) and preflight defense-in-depth repair."""
+    from backend.scripts import preflight_migrations as preflight
+
+    tables = [
+        "payment_allocations", "commission_period_locks",
+        "doctor_compensation_policies", "doctor_commission_postings",
+    ]
+    with DisposablePostgresCluster(preferred_major=15, require_major=15) as cluster:
+        cluster.run_migrations()
+        monkeypatch.setenv("DATABASE_URL", cluster.owner_url)
+        cfg = _alembic_cfg(cluster.owner_url)
+        # 1) Raw Alembic upgrade path without preflight must repair all 4 legacy policies immediately.
+        command.downgrade(cfg, "20261226a006")
+        command.upgrade(cfg, "head")
+        assert _fetch_alembic_version(cluster.owner_url) == HEAD_REV
+        assert preflight.run_migration_health_check() is True
+        cluster.provision_restricted_roles()
+        a = _seed_clinic(cluster.system_url, tag="upgrade_a")["tenant_id"]
+        b = _seed_clinic(cluster.system_url, tag="upgrade_b")["tenant_id"]
+        with psycopg2.connect(cluster.owner_url) as conn, conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO commission_period_locks (tenant_id,period_month,is_closed,closed_at) "
+                "VALUES (%s,'2026-01',TRUE,NOW())", (a,),
+            )
+            conn.commit()
+        with psycopg2.connect(cluster.app_url) as conn, conn.cursor() as cur:
+            cur.execute(
+                "SELECT tablename,qual,with_check FROM pg_policies "
+                "WHERE schemaname=current_schema() AND tablename=ANY(%s)", (tables,),
+            )
+            policies = cur.fetchall()
+            assert {row[0] for row in policies} == set(tables)
+            for table, using, check in policies:
+                for expr in (using, check):
+                    assert "rls.tenant_id" in expr and "app." not in expr, (table, expr)
+            cur.execute("SELECT set_config('rls.tenant_id',%s,true)", (str(a),))
+            cur.execute("SELECT period_month FROM commission_period_locks WHERE tenant_id=%s", (a,))
+            assert cur.fetchall() == [("2026-01",)]
+            cur.execute("SELECT set_config('rls.tenant_id',%s,true)", (str(b),))
+            cur.execute("SELECT period_month FROM commission_period_locks WHERE tenant_id=%s", (a,))
+            assert cur.fetchall() == []
+            insert = (
+                "INSERT INTO commission_period_locks (tenant_id,period_month,is_closed,closed_at) "
+                "VALUES (%s,'2026-02',TRUE,NOW())"
+            )
+            cur.execute(insert, (b,))
+            with pytest.raises(psycopg2.errors.InsufficientPrivilege):
+                cur.execute(insert, (a,))
+            conn.rollback()
+
+        # 2) Preflight defense-in-depth at existing head repairs drifted legacy policies without restamping.
+        legacy_expr = (
+            "(current_setting('app.bypass_rls', true) = 'on' "
+            "OR tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::integer)"
+        )
+        with psycopg2.connect(cluster.owner_url) as conn, conn.cursor() as cur:
+            for table in tables:
+                cur.execute(
+                    f"ALTER POLICY tenant_isolation_{table} ON {table} "
+                    f"USING ({legacy_expr}) WITH CHECK ({legacy_expr})"
+                )
+            conn.commit()
+        assert preflight.run_migration_health_check() is False
+        cluster.run_migrations()
+        assert _fetch_alembic_version(cluster.owner_url) == HEAD_REV
+        assert preflight.run_migration_health_check() is True
+        with psycopg2.connect(cluster.app_url) as conn, conn.cursor() as cur:
+            cur.execute(
+                "SELECT tablename,qual,with_check FROM pg_policies "
+                "WHERE schemaname=current_schema() AND tablename=ANY(%s)", (tables,),
+            )
+            policies = cur.fetchall()
+            assert {row[0] for row in policies} == set(tables)
+            for table, using, check in policies:
+                for expr in (using, check):
+                    assert "rls.tenant_id" in expr and "app." not in expr, (table, expr)

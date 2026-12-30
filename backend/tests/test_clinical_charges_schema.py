@@ -274,7 +274,8 @@ def test_legacy_finance_tables_unchanged():
 def test_alembic_single_head_preserves_s32_ancestry():
     alembic_cfg_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "alembic.ini"))
     script_dir = ScriptDirectory.from_config(Config(alembic_cfg_path))
-    assert script_dir.get_heads() == ["20261229a001"]
+    assert script_dir.get_heads() == ["20261230a001"]
+    assert script_dir.get_revision("20261230a001").down_revision == "20261229a001"
     assert script_dir.get_revision("20261229a001").down_revision == "20261228a001"
     assert script_dir.get_revision("20261228a001").down_revision == "20261226a007"
     assert script_dir.get_revision("20261222b002").down_revision == "20261222a001"
