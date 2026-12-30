@@ -2,11 +2,10 @@
 
 Covers original acceptance criteria and prior gaps:
 1. T-013 live HTTP upload outage refusal (real FastAPI routing, cookie/CSRF auth,
-   local loopback HTTP server for Cloudinary endpoint errors / missing secure_url /
-   connection refused, unconfigured REQUIRE_DURABLE_UPLOADS=1, and Google Drive
-   staged upload failure/partial failure leaving status='failed', never 'ready').
-   Zero external network calls, zero monkeypatching of cloudinary.uploader.upload,
-   zero mocks returning success.
+   fail-closed 503 google_drive_storage_required in production or with
+   REQUIRE_DURABLE_UPLOADS=1 even when legacy CLOUDINARY_* env vars are set, and
+   Google Drive staged upload failure/partial failure leaving status='failed',
+   never 'ready'). Zero external network calls, zero mocks returning success.
 2. T-013 post-real-restore missing-object diagnostics via live HTTP upload,
    archive export, preview, confirm, real run_confirmed_restore on PG15, file
    unlink on disk, HTTP 404 vs 200 verification, live HTTP /preview diagnostics,
@@ -23,10 +22,9 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
-import http.server
 import io
 import json
-import threading
+import os
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -34,7 +32,6 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-import cloudinary
 import httpx
 import psycopg2
 import pytest
@@ -158,98 +155,9 @@ def _configure_backup_env(monkeypatch: pytest.MonkeyPatch, *, installation_id: s
     monkeypatch.setenv("DENTIX_INSTALLATION_ID", installation_id)
 
 
-def _snapshot_cloudinary_config() -> dict[str, Any]:
-    cfg = cloudinary.config()
-    return {
-        "cloud_name": cfg.cloud_name,
-        "api_key": cfg.api_key,
-        "api_secret": cfg.api_secret,
-        "upload_prefix": cfg.upload_prefix,
-        "secure": cfg.secure,
-    }
-
-
-def _restore_cloudinary_config(snapshot: dict[str, Any]) -> None:
-    cloudinary.config(
-        cloud_name=snapshot["cloud_name"],
-        api_key=snapshot["api_key"],
-        api_secret=snapshot["api_secret"],
-        upload_prefix=snapshot["upload_prefix"],
-        secure=snapshot["secure"],
-    )
-
-
 def _clear_cloudinary_env(monkeypatch: pytest.MonkeyPatch) -> None:
     for key in _CLOUDINARY_KEYS:
         monkeypatch.delenv(key, raising=False)
-    cloudinary.config(
-        cloud_name=None,
-        api_key=None,
-        api_secret=None,
-        upload_prefix=None,
-        secure=True,
-    )
-
-
-class _LocalLoopbackCloudinaryServer:
-    """Real loopback HTTP server simulating Cloudinary outages with zero external traffic."""
-
-    def __init__(self, mode: str = "http_503") -> None:
-        self.mode = mode
-        self.requests: list[tuple[str, str, int]] = []
-        self._lock = threading.Lock()
-        owner = self
-
-        class _Handler(http.server.BaseHTTPRequestHandler):
-            def do_POST(self) -> None:  # noqa: N802
-                length = int(self.headers.get("Content-Length") or "0")
-                if length > 0:
-                    self.rfile.read(length)
-                with owner._lock:
-                    owner.requests.append((self.command, self.path, length))
-                if owner.mode == "http_503":
-                    payload = json.dumps(
-                        {"error": {"message": "synthetic cloud storage outage"}}
-                    ).encode("utf-8")
-                    self.send_response(503)
-                elif owner.mode == "missing_secure_url":
-                    payload = b"{}"
-                    self.send_response(200)
-                else:
-                    payload = json.dumps(
-                        {"error": {"message": f"unexpected mode {owner.mode}"}}
-                    ).encode("utf-8")
-                    self.send_response(500)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(payload)))
-                self.end_headers()
-                self.wfile.write(payload)
-
-            def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
-                return
-
-        self._server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
-        self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
-        self._stopped = False
-
-    @property
-    def base_url(self) -> str:
-        host, port = self._server.server_address
-        return f"http://{host}:{port}"
-
-    def start(self) -> None:
-        self._thread.start()
-
-    def stop(self) -> None:
-        if not self._stopped:
-            self._stopped = True
-            self._server.shutdown()
-            self._server.server_close()
-            self._thread.join(timeout=5)
-
-    def request_count(self) -> int:
-        with self._lock:
-            return len(self.requests)
 
 
 class _LocalFilesystemDriveProvider:
@@ -473,25 +381,14 @@ def test_pr439_t013_live_http_upload_outage_refusal_no_false_durable_success(
     )
 
     png_bytes = _make_png_bytes(48, 36, (40, 120, 180), seed=1)
-    saved_cfg = _snapshot_cloudinary_config()
-    server = _LocalLoopbackCloudinaryServer(mode="http_503")
-    server.start()
+    prev_env = os.environ.get("ENVIRONMENT")
 
     try:
-        # Configure Cloudinary SDK to hit ONLY our local loopback server.
-        monkeypatch.setenv("CLOUDINARY_CLOUD_NAME", "demo-local")
-        monkeypatch.setenv("CLOUDINARY_API_KEY", "local-key")
-        monkeypatch.setenv("CLOUDINARY_API_SECRET", "local-secret")
+        # Leave ENVIRONMENT untouched until after _login_client imports backend.main
+        # so backend.routers.auth.login._COOKIE_SECURE stays False over plain http://testserver.
         monkeypatch.delenv("REQUIRE_DURABLE_UPLOADS", raising=False)
-        cloudinary.config(
-            cloud_name="demo-local",
-            api_key="local-key",
-            api_secret="local-secret",
-            upload_prefix=server.base_url,
-            secure=False,
-        )
 
-        async def _run_cloudinary_and_rbac() -> None:
+        async def _run_durable_refusal_and_rbac() -> None:
             client_a, _ = await _login_client(clinic_a["admin_username"])
             client_b, _ = await _login_client(clinic_b["admin_username"])
             try:
@@ -526,41 +423,22 @@ def test_pr439_t013_live_http_upload_outage_refusal_no_false_durable_success(
                 )
                 assert r_cross.status_code == 404, r_cross.text
 
-                # Case 1: Local loopback Cloudinary returns HTTP 503.
-                before_503 = server.request_count()
-                r_503 = await client_a.post(
+                # Case 1: Production without Google Drive ignores legacy Cloudinary env vars.
+                monkeypatch.setenv("ENVIRONMENT", "production")
+                monkeypatch.setenv("CLOUDINARY_CLOUD_NAME", "demo-local")
+                monkeypatch.setenv("CLOUDINARY_API_KEY", "local-key")
+                monkeypatch.setenv("CLOUDINARY_API_SECRET", "local-secret")
+                r_prod = await client_a.post(
                     "/api/v1/upload",
                     params={"patient_id": pat_a},
                     files={"file": ("xray.png", png_bytes, "image/png")},
                 )
-                assert r_503.status_code == 503, r_503.text
-                assert r_503.json()["detail"]["code"] == "durable_storage_unavailable"
-                assert server.request_count() > before_503
+                assert r_prod.status_code == 503, r_prod.text
+                assert r_prod.json()["detail"]["code"] == "google_drive_storage_required"
 
-                # Case 2: Local loopback Cloudinary returns HTTP 200 {} (missing secure_url).
-                server.mode = "missing_secure_url"
-                before_empty = server.request_count()
-                r_empty = await client_a.post(
-                    "/api/v1/upload",
-                    params={"patient_id": pat_a},
-                    files={"file": ("xray.png", png_bytes, "image/png")},
-                )
-                assert r_empty.status_code == 503, r_empty.text
-                assert r_empty.json()["detail"]["code"] == "durable_storage_unavailable"
-                assert server.request_count() > before_empty
-
-                # Case 3: Local loopback server stopped -> TCP connection refused.
-                server.stop()
-                r_refused = await client_a.post(
-                    "/api/v1/upload",
-                    params={"patient_id": pat_a},
-                    files={"file": ("xray.png", png_bytes, "image/png")},
-                )
-                assert r_refused.status_code == 503, r_refused.text
-                assert r_refused.json()["detail"]["code"] == "durable_storage_unavailable"
-
-                # Case 4: Unconfigured cloud with REQUIRE_DURABLE_UPLOADS=1.
+                # Case 2: Non-production with REQUIRE_DURABLE_UPLOADS=1 also fails closed.
                 _clear_cloudinary_env(monkeypatch)
+                monkeypatch.setenv("ENVIRONMENT", "staging")
                 monkeypatch.setenv("REQUIRE_DURABLE_UPLOADS", "1")
                 r_unconf = await client_a.post(
                     "/api/v1/upload",
@@ -568,12 +446,12 @@ def test_pr439_t013_live_http_upload_outage_refusal_no_false_durable_success(
                     files={"file": ("xray.png", png_bytes, "image/png")},
                 )
                 assert r_unconf.status_code == 503, r_unconf.text
-                assert r_unconf.json()["detail"]["code"] == "durable_storage_unconfigured"
+                assert r_unconf.json()["detail"]["code"] == "google_drive_storage_required"
             finally:
                 await client_a.aclose()
                 await client_b.aclose()
 
-        _run_async(_run_cloudinary_and_rbac())
+        _run_async(_run_durable_refusal_and_rbac())
         assert _count_files_under(upload_root) == 0
         assert (
             _restricted_read(
@@ -586,6 +464,10 @@ def test_pr439_t013_live_http_upload_outage_refusal_no_false_durable_success(
         )
 
         # Case 5: Google Drive outage paths — no false durable success.
+        if prev_env is not None:
+            monkeypatch.setenv("ENVIRONMENT", prev_env)
+        else:
+            monkeypatch.delenv("ENVIRONMENT", raising=False)
         monkeypatch.delenv("REQUIRE_DURABLE_UPLOADS", raising=False)
         _connect_clinic_drive(pg15_env["system_url"], tenant_id=tid_a, status="needs_reconnect")
 
@@ -712,8 +594,11 @@ def test_pr439_t013_live_http_upload_outage_refusal_no_false_durable_success(
         )
         assert cleanup_rows == [(uuid2, "queued")]
     finally:
-        server.stop()
-        _restore_cloudinary_config(saved_cfg)
+        if prev_env is not None:
+            monkeypatch.setenv("ENVIRONMENT", prev_env)
+        else:
+            monkeypatch.delenv("ENVIRONMENT", raising=False)
+        monkeypatch.delenv("REQUIRE_DURABLE_UPLOADS", raising=False)
 
 
 def test_pr439_t013_post_real_restore_missing_object_diagnostics_http_pg15(

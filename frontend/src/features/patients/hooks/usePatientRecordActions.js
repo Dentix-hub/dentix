@@ -62,6 +62,14 @@ export function usePatientRecordActions({
 
             if (typeof detail === 'string' && detail.trim()) {
                 displayMessage = detail.trim();
+            } else if (
+                detail
+                && typeof detail === 'object'
+                && !Array.isArray(detail)
+                && typeof detail.message === 'string'
+                && detail.message.trim()
+            ) {
+                displayMessage = detail.message.trim();
             } else if (Array.isArray(detail) && detail[0]?.msg) {
                 displayMessage = detail[0].msg;
             } else if (typeof message === 'string' && message.trim()) {
