@@ -44,7 +44,7 @@ from backend.services.lab_fsm_flags import (
     FEATURE_FLAG_LAB_FSM_ENFORCE,
     ensure_lab_fsm_flags_registered,
 )
-from backend.services.lab_service import LabService, format_lab_order_dict
+from backend.services.lab_service import LabService, LabServiceError, format_lab_order_dict
 from backend.tests.test_preflight_postgres_contract import (
     _create_database,
     _drop_database,
@@ -693,6 +693,11 @@ async def test_postgres_concurrent_transitions_serialize_with_row_lock(monkeypat
                     except LabFsmViolationError as exc:
                         await session.rollback()
                         return ("violation", exc.from_state)
+                    except LabServiceError as exc:
+                        if isinstance(exc.__cause__, LabFsmViolationError):
+                            await session.rollback()
+                            return ("violation", exc.__cause__.from_state)
+                        raise
                     finally:
                         await session.execute(text("SELECT set_config('rls.tenant_id', '', false)"))
 

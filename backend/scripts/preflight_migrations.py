@@ -1765,8 +1765,12 @@ def _repair_postgresql_rls_policies(connection) -> None:
                                              'doctor_compensation_policies', 'doctor_commission_postings')
                                AND policyname = 'tenant_isolation_' || tablename
                                AND cmd = 'ALL'
-                               AND qual LIKE '%app.current_tenant_id%'
-                               AND with_check LIKE '%app.current_tenant_id%'
+                               AND (
+                                   COALESCE(qual, '') LIKE '%app.current_tenant_id%'
+                                   OR COALESCE(with_check, '') LIKE '%app.current_tenant_id%'
+                                   OR COALESCE(qual, '') LIKE '%app.bypass_rls%'
+                                   OR COALESCE(with_check, '') LIKE '%app.bypass_rls%'
+                               )
                            )
                        )
                 LOOP

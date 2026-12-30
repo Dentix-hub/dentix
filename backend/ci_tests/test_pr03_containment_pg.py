@@ -98,7 +98,7 @@ def test_t007_and_t008_on_real_isolated_pg15(monkeypatch):
                         await health.ai_readiness_probe()
                     assert unavailable.value.status_code == 503
                     assert unavailable.value.detail["isolated_to"] == "ai"
-                    assert rev_ok.details["current_revision"] == "20261229a001"
+                    assert rev_ok.details["current_revision"] == "20261230a001"
             finally:
                 await engine.dispose()
 
