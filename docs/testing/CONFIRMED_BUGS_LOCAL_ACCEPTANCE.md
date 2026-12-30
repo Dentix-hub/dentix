@@ -2,9 +2,16 @@
 
 Base `269cf3fc43985211fd506533130e8b3cfdf375b8` on staging. All three slices are HIGH_RISK. Synthetic users and isolated PostgreSQL 15.20 databases only. Upgrade coverage ran production migrations through b1347841 and 344a6304, then the candidate. Browser tests used Chromium with the built frontend and real FastAPI. No schema, ledger rules, commission rules, production data or CI changes. Results from overlapping suites must not be added together.
 
-## Final local run on `b6f981fd`
+## Final verification after provider test setup correction
 
-The application and tests stayed unchanged throughout this run. The two full suites each exited 1. The coverage threshold passed. The candidate still needs a release decision on the failures below.
+- Full backend on disposable PostgreSQL 15 with coverage enabled, exit 0. 3,206 passed, zero failed, two skipped. Coverage reached 84.04% against the required 52%. The existing refresh-token test requires client host tracking unavailable in TestClient. Material category isolation requires a separate system database URL and passed in the dedicated restricted-role PG15 run.
+- Full Vitest in a single worker, exit 0. 2,002 passed across 267 files with no failures or skips. This includes the previously intermittent inventory case. No inventory code or assertions changed.
+- The provider settlement test previously spent part of its 120 ms request deadline starting the SDK and acquiring cold database connections while another connection held a row lock. Its setup now prepares both pools and exercises the real SDK against a mock transport on separate synthetic accounts before measuring recovery. All 70 original assertions remain, including the 14-token expectation. Two additional assertions verify setup success. No production timeout or accounting logic changed.
+- The provider capacity file passed all 23 cases with coverage enabled, then the settlement case passed again in the complete run. This demonstrates recovery under the tested lock conditions after initialization. Cold-start latency in production was not measured.
+
+## Earlier local run on `b6f981fd`
+
+The application and tests stayed unchanged throughout this run. The two full suites each exited 1. The coverage threshold passed. The follow-up above describes the subsequent passing runs.
 
 | Command or group | Result |
 | --- | --- |
@@ -113,4 +120,4 @@ The initial process stopped after 3,073 of 3,208 collected cases. The progress l
 - A continuation run included all remaining files, the inventory check, auth flow and provider capacity tests. It returned 182 passed, one failed and one skipped, exit 1. The provider capacity case exceeded its 0.12-second deadline and passed unchanged by itself, exit 0.
 - The material category RLS test initially lacked a system database URL and passed with the restricted-role PG15 runner. The existing refresh-token test is marked skipped because TestClient lacks the request client host needed for UserSession tracking. No skip was added.
 
-The final run above completed with coverage enabled and one backend failure.
+The final run above completed with coverage enabled and zero backend failures.

@@ -2,8 +2,8 @@
 # DENTIX Current State Card
 Updated by the executor at the end of every task PR (max 10 lines changed). New Claude/Argon chats start from this file.
 
-- Final local run on `b6f981fd` · Backend 3,205 passed, 1 failed, 2 skipped. Coverage 83.99% (52% required). Provider settlement recorded 120 vs 14 tokens. Its isolated deadline failure also occurs on the base.
-- Vitest 2,001 passed, 1 failed, 0 skipped. The inventory panel passed on retry. Additional PG15 checks 47/47 fresh and 9/9 upgraded. Additional upgraded Chromium 15/15. See docs/testing/CONFIRMED_BUGS_LOCAL_ACCEPTANCE.md.
+- Final local verification · Backend 3,206 passed, 0 failed, 2 skipped. Coverage 84.04% (52% required). All 23 provider capacity tests passed under coverage after isolated pool and SDK warm-up. No runtime or deadline changes.
+- Vitest 2,002 passed, 0 failed, 0 skipped across 267 files. Additional PG15 checks 47/47 fresh and 9/9 upgraded. Additional upgraded Chromium 15/15. See docs/testing/CONFIRMED_BUGS_LOCAL_ACCEPTANCE.md.
 - Material-category RLS initially skipped without a system database URL and then passed on PG15. The existing refresh-token skip remains because TestClient lacks a client host for session tracking.
 - BUG-02 · Supported documents use the existing durable Drive lifecycle without thumbnails. PG15 fresh and upgrade tests passed with a provider double. Live Drive acceptance and staging checks remain open. Promotion stays NO GO.
 - BUG-05 · Receipts appear only after server confirmation. Verified offline submission, two-tab installment totals and dropped-response replay from all three payment screens locally. Three reported historical transactions still require scoped read-only reconciliation.
