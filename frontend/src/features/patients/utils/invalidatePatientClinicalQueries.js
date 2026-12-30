@@ -1,5 +1,6 @@
 import { queryKeys } from '@/lib/queryClient';
 import { financeKeys } from '@/features/finance/queryKeys';
+import { publishDomainInvalidation } from '@/pwa/crossTabSync';
 
 /**
  * Centrally invalidates all clinical-related queries for a given patient.
@@ -97,6 +98,7 @@ export const invalidatePatientClinicalQueries = (queryClient, patientId, predica
     invalidate(['inventory-stock']);
     invalidate(['active-sessions']);
     invalidate(['material-stock']);
+    publishDomainInvalidation({ scope: 'finance', patientId: pid });
 };
 
 /**

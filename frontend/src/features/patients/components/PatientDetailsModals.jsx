@@ -44,6 +44,7 @@ const PatientDetailsModals = ({
     isPaymentModalOpen,
     setIsPaymentModalOpen,
     handleSavePayment,
+    accountSummary = null,
     isToothSelectModalOpen,
     setIsToothSelectModalOpen,
     adaptedModalChart,
@@ -139,7 +140,14 @@ const PatientDetailsModals = ({
             onClose={() => setIsPaymentModalOpen(false)}
             onAdd={handleSavePayment}
             patientId={id}
-            remainingBalance={patient?.all_time_outstanding ?? patient?.outstanding_balance ?? null}
+            remainingBalance={
+                accountSummary?.outstanding_balance !== undefined
+                && accountSummary?.outstanding_balance !== null
+                && Number.isFinite(Number(accountSummary.outstanding_balance))
+                    ? Number(accountSummary.outstanding_balance)
+                    : null
+            }
+            balanceUnavailable={!accountSummary}
         />
 
         {isToothSelectModalOpen && (

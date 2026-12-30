@@ -208,13 +208,56 @@ export async function executeFinancialOperation({
     try {
         const res = await requestFn(headers, ref);
         markOperationResolved(ref.entryKey, exactIdentity);
-        if ((operation === 'payment.create' || operation === 'payment.void' || operation === 'payment.allocate') && isSameActiveScope(opScope)) {
-            publishDomainInvalidation({
-                scope: 'payment',
-                patientId: operation === 'payment.create' ? targetId : null,
-                tenantId: resolveCurrentTenantId(),
-                restoreEpoch: resolvedRestoreEpoch,
-            });
+        if (isSameActiveScope(opScope)) {
+            const tenantId = resolveCurrentTenantId();
+            if (operation === 'payment.create' || operation === 'payment.void' || operation === 'payment.allocate') {
+                publishDomainInvalidation({
+                    scope: 'payment',
+                    patientId: operation === 'payment.create' ? targetId : null,
+                    tenantId,
+                    restoreEpoch: resolvedRestoreEpoch,
+                });
+            } else if (
+                operation === 'adjustment.discount'
+                || operation === 'adjustment.refund'
+                || operation === 'installment.plan.create'
+            ) {
+                publishDomainInvalidation({
+                    scope: 'finance',
+                    patientId: targetId ?? null,
+                    tenantId,
+                    restoreEpoch: resolvedRestoreEpoch,
+                });
+            } else if (operation === 'adjustment.transfer') {
+                const pair = String(targetId ?? '')
+                    .split(':')
+                    .map((part) => part.trim())
+                    .filter(Boolean);
+                if (pair.length > 0) {
+                    for (const pid of new Set(pair)) {
+                        publishDomainInvalidation({
+                            scope: 'finance',
+                            patientId: pid,
+                            tenantId,
+                            restoreEpoch: resolvedRestoreEpoch,
+                        });
+                    }
+                } else {
+                    publishDomainInvalidation({
+                        scope: 'finance',
+                        patientId: null,
+                        tenantId,
+                        restoreEpoch: resolvedRestoreEpoch,
+                    });
+                }
+            } else if (operation === 'installment.collect') {
+                publishDomainInvalidation({
+                    scope: 'finance',
+                    patientId: null,
+                    tenantId,
+                    restoreEpoch: resolvedRestoreEpoch,
+                });
+            }
         }
         return res;
     } catch (error) {
@@ -324,7 +367,15 @@ export const getAllPayments = (params) => (params && Object.keys(params).length 
 export const getDashboardStats = () => api.get('/api/v1/stats/dashboard');
 export const getTodayPayments = () => api.get('/api/v1/payments/today/payments');
 export const getTodayDebtors = () => api.get('/api/v1/payments/today/debtors');
-export const deletePayment = (id) => api.delete(`/api/v1/payments/${id}`);
+export const deletePayment = async (id) => {
+    const res = await api.delete(`/api/v1/payments/${id}`);
+    publishDomainInvalidation({
+        scope: 'payment',
+        patientId: null,
+        tenantId: resolveCurrentTenantId(),
+    });
+    return res;
+};
 
 export const getExpenses = (params) => (params && Object.keys(params).length > 0 ? api.get('/api/v1/expenses', { params }) : api.get('/api/v1/expenses'));
 export const createExpense = (data, options = {}) => {
@@ -382,11 +433,25 @@ export const createPatientCreditTransfer = (data, options = {}) => {
         requestFn: (headers) => api.post('/api/v1/patient-adjustments/transfer', data, { headers }),
     });
 };
-export const voidPatientAccountAdjustment = (adjustmentId, reason) =>
-    api.delete(
+export const voidPatientAccountAdjustment = async (adjustmentId, reason) => {
+    const res = await api.delete(
         `/api/v1/patient-adjustments/${adjustmentId}`,
         reason ? { params: { reason } } : undefined,
     );
+    const rows = res?.data?.data ?? res?.data;
+    const patientIds = Array.isArray(rows)
+        ? [...new Set(rows.map((r) => r?.patient_id).filter((pid) => pid !== undefined && pid !== null))]
+        : [];
+    const tenantId = resolveCurrentTenantId();
+    if (patientIds.length > 0) {
+        for (const pid of patientIds) {
+            publishDomainInvalidation({ scope: 'finance', patientId: pid, tenantId });
+        }
+    } else {
+        publishDomainInvalidation({ scope: 'finance', patientId: null, tenantId });
+    }
+    return res;
+};
 
 export const getCreditOptions = (paymentId, patientId) =>
     api.get(`/api/v1/payments/${paymentId}/allocation-options`, { params: { patient_id: patientId } });

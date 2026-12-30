@@ -36,7 +36,6 @@ import {
     getClinicalAttachmentLinks,
     createClinicalAttachmentLink,
     deleteClinicalAttachmentLink,
-    getPatientAccountAdjustments,
     createPatientGeneralDiscount,
     createPatientRefund,
     createPatientCreditTransfer,
@@ -327,6 +326,7 @@ export function useDeletePayment() {
             const installmentIds = new Set();
             for (const keyId of normalizedKeys) {
                 queryClient.invalidateQueries({ queryKey: ['patient', keyId, 'payments'] });
+                queryClient.invalidateQueries({ queryKey: ['patient', keyId, 'adjustments'] });
                 queryClient.invalidateQueries({ queryKey: ['patient', keyId] });
                 installmentIds.add(String(keyId));
             }
@@ -834,20 +834,7 @@ function invalidatePatientAccountQueries(queryClient, patientIds = []) {
     queryClient.invalidateQueries({ queryKey: financeKeys.all });
 }
 
-export function usePatientAccountAdjustments(
-    patientId,
-    { includeVoided = false, enabled = true } = {},
-) {
-    return useQuery({
-        queryKey: ['patient', String(patientId), 'adjustments', includeVoided],
-        queryFn: async () => {
-            const res = await getPatientAccountAdjustments(patientId, includeVoided);
-            return res?.data?.data ?? res?.data ?? null;
-        },
-        enabled: Boolean(patientId && enabled),
-        staleTime: 30 * 1000,
-    });
-}
+export { usePatientAccountSummary as usePatientAccountAdjustments } from '@/features/patients/hooks/usePatientAccountSummary';
 
 export function useCreatePatientGeneralDiscount() {
     const queryClient = useQueryClient();

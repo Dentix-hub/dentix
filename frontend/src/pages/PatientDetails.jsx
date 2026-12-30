@@ -63,6 +63,10 @@ import { usePatientTouchScrollGuard } from '@/features/patients/hooks/usePatient
 import { usePatientChartSelection } from '@/features/patients/hooks/usePatientChartSelection';
 import { usePatientPlanOverlay } from '@/features/patients/hooks/usePatientPlanOverlay';
 import { usePatientRecordActions } from '@/features/patients/hooks/usePatientRecordActions';
+import {
+    parseAuthoritativeAccountSummary,
+    usePatientAccountSummary,
+} from '@/features/patients/hooks/usePatientAccountSummary';
 import { invalidatePatientClinicalQueries } from '@/features/patients/utils/invalidatePatientClinicalQueries';
 import { buildTreatmentPrefill } from '@/features/patients/utils/buildTreatmentPrefill';
 import PatientChartTabPanel from '@/features/patients/components/PatientChartTabPanel';
@@ -82,6 +86,22 @@ const isDomainNativeComplete = (snapshot, domain) => {
     return !warnings.some(
         (w) => w?.code === 'FALLBACK_DATA_ACTIVE' || w?.code === 'LEGACY_WRITE_COMPATIBILITY_ACTIVE'
     );
+};
+
+const hasLegacyDoctorClinicalWrite = (user) => {
+    if (String(user?.role || '').toLowerCase() !== 'doctor') return false;
+    if (Array.isArray(user?.effective_permissions)) return false;
+    let legacyPermissions = user?.permissions;
+    if (typeof legacyPermissions === 'string') {
+        try {
+            legacyPermissions = JSON.parse(legacyPermissions);
+        } catch {
+            return false;
+        }
+    }
+    return Array.isArray(legacyPermissions)
+        && legacyPermissions.includes('clinical:write')
+        && !legacyPermissions.includes('clinical:read');
 };
 
 const isNativeWritesDisabledError = (err) => {
@@ -229,10 +249,18 @@ function PatientDetailsContent({ id, patient, authUser, refetchPatient, isStaleI
     const [activeTab, setActiveTab] = useState(requestedTab);
 
     const permissionState = useMemo(() => createPermissionState(authUser), [authUser]);
-    const canViewClinical = permissionState.canViewModule('clinical');
-    const canEditClinical = permissionState.canEditModule('clinical');
-    const canViewFinance = permissionState.canViewModule('finance');
-    const canEditFinance = permissionState.canEditModule('finance');
+    const canViewClinical = permissionState.canViewModule('clinical')
+        && (
+            permissionState.hasPermission('clinical:read')
+            || hasLegacyDoctorClinicalWrite(authUser)
+        );
+    const canEditClinical = canViewClinical && permissionState.canEditModule('clinical');
+    const canViewFinance = permissionState.canViewModule('finance')
+        && (
+            permissionState.hasPermission('finance:receivable:read')
+            || permissionState.hasPermission('financial:read')
+        );
+    const canEditFinance = canViewFinance && permissionState.canEditModule('finance');
     const canViewLabs = permissionState.canViewModule('labs');
     const canEditPatients = permissionState.canEditModule('patients');
     const canEditAppointments = permissionState.canEditModule('appointments');
@@ -678,13 +706,26 @@ function PatientDetailsContent({ id, patient, authUser, refetchPatient, isStaleI
 
     const { data: history = EMPTY_ARRAY, refetch: refetchHistory } = usePatientTreatments(
         id,
-        (canViewClinical && (activeTab === 'chart' || activeTab === 'history'))
+        canViewClinical && (
+            activeTab === 'chart'
+            || activeTab === 'history'
             || (canViewFinance && activeTab === 'billing')
             || (canViewLabs && activeTab === 'labs')
+        )
     );
     const { data: payments = EMPTY_ARRAY } = usePatientPayments(
         id,
-        (canViewClinical && activeTab === 'chart') || (canViewFinance && activeTab === 'billing')
+        canViewFinance && ((canViewClinical && activeTab === 'chart') || activeTab === 'billing')
+    );
+    const {
+        data: accountAdjustmentsData,
+        isError: isAccountSummaryError,
+    } = usePatientAccountSummary(id, {
+        enabled: Boolean(id) && canViewFinance && (activeTab === 'billing' || isPaymentModalOpen),
+    });
+    const authoritativeAccountSummary = useMemo(
+        () => (isAccountSummaryError ? null : parseAuthoritativeAccountSummary(accountAdjustmentsData)),
+        [accountAdjustmentsData, isAccountSummaryError],
     );
     const {
         data: attachments = EMPTY_ARRAY,
@@ -1112,6 +1153,7 @@ function PatientDetailsContent({ id, patient, authUser, refetchPatient, isStaleI
                                 patient={patient}
                                 history={history}
                                 payments={payments}
+                                canViewClinical={canViewClinical}
                                 onAddPayment={canEditFinance ? () => setIsPaymentModalOpen(true) : undefined}
                                 onVoidPayment={canVoidPayment && canEditFinance ? handleVoidPayment : undefined}
                                 onPrintInvoice={handlePrintInvoice}
@@ -1160,6 +1202,7 @@ function PatientDetailsContent({ id, patient, authUser, refetchPatient, isStaleI
                 isPaymentModalOpen={isPaymentModalOpen}
                 setIsPaymentModalOpen={setIsPaymentModalOpen}
                 handleSavePayment={handleSavePayment}
+                accountSummary={authoritativeAccountSummary}
                 isToothSelectModalOpen={isToothSelectModalOpen}
                 setIsToothSelectModalOpen={setIsToothSelectModalOpen}
                 adaptedModalChart={adaptedModalChart}

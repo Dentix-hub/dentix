@@ -97,11 +97,11 @@ export default function PatientAccountAdjustmentModal({
     }, [destinationPatientId]);
 
     const maxAmount = useMemo(() => {
-        if (!summary) return null;
-        if (mode === 'general_discount') {
-            return Math.max(0, Number(summary.net_invoiced ?? 0));
-        }
-        return Math.max(0, Number(summary.net_paid ?? 0));
+        if (!summary || typeof summary !== 'object') return null;
+        const raw = mode === 'general_discount' ? summary.net_invoiced : summary.net_paid;
+        if (raw === null || raw === undefined || raw === '') return null;
+        const parsed = Number(raw);
+        return Number.isFinite(parsed) ? Math.max(0, parsed) : null;
     }, [mode, summary]);
 
     const isSubmitting =
@@ -133,6 +133,15 @@ export default function PatientAccountAdjustmentModal({
 
     const handleSubmit = async (event) => {
         event.preventDefault();
+        if (maxAmount === null) {
+            toast.error(
+                t(
+                    'patientDetails.billing.summary_error_title',
+                    'تعذّر تحميل ملخص حساب المريض',
+                ),
+            );
+            return;
+        }
         const parsedAmount = Number(amount);
         if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
             toast.error(
@@ -307,7 +316,7 @@ export default function PatientAccountAdjustmentModal({
                         </span>
                     </div>
                     <span className="font-mono text-sm font-bold text-slate-800 dark:text-slate-100">
-                        {maxAmount !== null ? maxAmount.toFixed(2) : '0.00'}
+                        {maxAmount !== null ? maxAmount.toFixed(2) : '—'}
                     </span>
                 </div>
 
@@ -432,7 +441,7 @@ export default function PatientAccountAdjustmentModal({
                     <Button type="button" variant="secondary" onClick={onClose}>
                         {t('common.cancel', 'Cancel')}
                     </Button>
-                    <Button type="submit" disabled={isSubmitting || (mode === 'transfer' && (!destinationPatientId || isDestResolving)) || (fencedOps.length > 0 && !fencedConfirmed)}>
+                    <Button type="submit" disabled={isSubmitting || maxAmount === null || (mode === 'transfer' && (!destinationPatientId || isDestResolving)) || (fencedOps.length > 0 && !fencedConfirmed)}>
                         {isSubmitting
                             ? t('common.saving', 'Saving...')
                             : t('common.save', 'Save')}

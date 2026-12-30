@@ -29,7 +29,7 @@ const defaultFirstDueDate = () => {
     return d.toISOString().split('T')[0];
 };
 
-export default function PatientInstallmentsSection({ patientId, defaultTotal = 0 }) {
+export default function PatientInstallmentsSection({ patientId, defaultTotal = 0, disableCreatePlan = false }) {
     const { t } = useTranslation();
     const queryClient = useQueryClient();
 
@@ -81,11 +81,18 @@ export default function PatientInstallmentsSection({ patientId, defaultTotal = 0
     };
 
     const invalidateAll = () => {
-        queryClient.invalidateQueries({ queryKey: ['patient-installments', String(patientId)] });
+        const strId = String(patientId);
+        const numId = Number(patientId);
+        const normalizedIds = !Number.isNaN(numId) && numId !== strId ? [strId, numId] : [strId];
+        for (const keyId of normalizedIds) {
+            queryClient.invalidateQueries({ queryKey: ['patient', keyId, 'adjustments'] });
+            queryClient.invalidateQueries({ queryKey: ['patient', keyId, 'payments'] });
+            queryClient.invalidateQueries({ queryKey: ['patient', keyId] });
+        }
+        queryClient.invalidateQueries({ queryKey: ['patient-installments', strId] });
         queryClient.invalidateQueries({ queryKey: ['installments-due'] });
         queryClient.invalidateQueries({ queryKey: financeKeys.all });
         queryClient.invalidateQueries({ queryKey: queryKeys.dashboardStats });
-        queryClient.invalidateQueries({ queryKey: ['patient', String(patientId)] });
     };
 
     const createMutation = useMutation({
@@ -208,6 +215,7 @@ export default function PatientInstallmentsSection({ patientId, defaultTotal = 0
                     size="sm"
                     variant="secondary"
                     icon={Plus}
+                    disabled={disableCreatePlan}
                     data-testid="btn-split-installments"
                     onClick={() => {
                         setTotalAmount(defaultTotal > 0 ? String(defaultTotal) : totalAmount);
@@ -478,4 +486,5 @@ export default function PatientInstallmentsSection({ patientId, defaultTotal = 0
 PatientInstallmentsSection.propTypes = {
     patientId: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
     defaultTotal: PropTypes.number,
+    disableCreatePlan: PropTypes.bool,
 };

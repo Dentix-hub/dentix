@@ -18,17 +18,21 @@ export function getInvalidationKeysForScope(scope, patientId = null) {
             queryKeys.dashboardStats,
             queryKeys.todayPayments,
             queryKeys.todayDebtors,
+            ['installments-due'],
         ];
         if (patientId !== null && patientId !== undefined) {
-            // queryKeys.patient(id) is a prefix of patientPayments(id), so invalidating
-            // it once refetches both patient details and patient payments without duplication.
+            // queryKeys.patient(id) is a prefix of patientPayments(id) and
+            // patient account adjustments/summary, so invalidating it refetches
+            // patient details, payments, and summary without duplication.
             // Router params are strings, while API payment payloads use integers.
             const ids = new Set([patientId, String(patientId)]);
             if (/^[1-9]\d*$/.test(String(patientId))) ids.add(Number(patientId));
             for (const id of ids) keys.push(queryKeys.patient(id));
-        } else if (scope === 'payment') {
-            // Void events carry the receipt ID only.
+            keys.push(['patient-installments', String(patientId)]);
+        } else {
+            // Void / installment / un-targeted finance events carry no patient ID.
             keys.push(['patient']);
+            keys.push(['patient-installments']);
         }
         return keys;
     }
