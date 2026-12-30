@@ -2,6 +2,10 @@
 # DENTIX Current State Card
 Updated by the executor at the end of every task PR (max 10 lines changed). New Claude/Argon chats start from this file.
 
+- Local checks on the combined fixes · Vitest 1,982 passed, 17 failed, 0 skipped during edits. All seven affected files passed on retry. Final focused run 147/147. Chromium fresh 13/13, upgraded 6/6. Details in docs/testing/CONFIRMED_BUGS_LOCAL_ACCEPTANCE.md.
+- Backend run interrupted after 3,073 of 3,208 cases with 2,972 passed, 6 failed, 93 errors and 2 skipped. The remaining files and retries ran separately. All observed failures passed on rerun. Coverage remains unverified.
+- Material-category RLS initially skipped without a system database URL and then passed on PG15. The existing refresh-token skip remains because TestClient lacks a client host for session tracking.
+- BUG-02 · Supported documents use the existing durable Drive lifecycle without thumbnails. PG15 fresh and upgrade tests passed with a provider double. Live Drive acceptance and staging checks remain open. Promotion stays NO GO.
 - BUG-05 · Receipts appear only after server confirmation. Verified offline submission, two-tab installment totals and dropped-response replay from all three payment screens locally. Three reported historical transactions still require scoped read-only reconciliation.
 - BUG-01 · The patient record uses the authorized account summary. A financial receptionist without clinical read saw 750 due and made no treatment request in local Chromium with PG15. No server permissions changed.
 - PR #440 acceptance follow-up · Forward migration `20261230a001` (with matching PostgreSQL preflight defense-in-depth) repairs the four legacy financial tenant policies created during upgrades through `20261226a007`. Synced with `staging` (`#441`), updated head pins/archive compatibility (`20261229a001` preserved), and fixed wrapped `LabServiceError` handling in the lab concurrency test. Verified locally on PG15 (`ruff`/diff clean; 84p/14s SQLite unit+lineage; 16/16 PG15 roundtrip+preflight+lab concurrency x5; 23/23 PG15 CI suites). Staging trace correlation and live AI provider acceptance remain open.

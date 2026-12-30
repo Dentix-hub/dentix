@@ -161,6 +161,8 @@ const PatientFiles = ({
                         (l) => Number(l.attachment_id) === Number(file.id)
                     );
                     const isImage = file.file_type?.includes('image');
+                    const isReady = !file.storage_status || file.storage_status === 'ready';
+                    const isDeleting = file.storage_status === 'deleting';
 
                     return (
                         <div
@@ -178,6 +180,7 @@ const PatientFiles = ({
                                         alt={file.filename}
                                         className="w-full h-full object-cover cursor-pointer"
                                         onClick={() => {
+                                            if (!isReady) return;
                                             const primaryLink = linksForFile[0];
                                             setSelectedImageForLightbox({
                                                 ...file,
@@ -268,7 +271,9 @@ const PatientFiles = ({
                                     {isImage && (
                                         <button
                                             type="button"
+                                            disabled={!isReady}
                                             onClick={() => {
+                                                if (!isReady) return;
                                                 const primaryLink = linksForFile[0];
                                                 setSelectedImageForLightbox({
                                                     ...file,
@@ -282,7 +287,7 @@ const PatientFiles = ({
                                             data-testid={`btn-preview-attachment-${file.id}`}
                                             aria-label={t('patientDetails.files.actions.preview', { name: file.filename })}
                                             title={t('patientDetails.files.actions.preview', { name: file.filename })}
-                                            className="inline-flex h-10 w-10 items-center justify-center rounded-control border border-border bg-surface-subtle text-text-secondary hover:text-primary-700 dark:hover:text-primary-400 hover:bg-surface-hover transition-colors"
+                                            className="inline-flex h-10 w-10 items-center justify-center rounded-control border border-border bg-surface-subtle text-text-secondary hover:text-primary-700 dark:hover:text-primary-400 hover:bg-surface-hover transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                                         >
                                             <Eye size={16} aria-hidden="true" />
                                         </button>
@@ -299,19 +304,24 @@ const PatientFiles = ({
                                     </button>
                                     <button
                                         type="button"
-                                        onClick={() => window.open(buildAttachmentUrl(file.file_path), '_blank', 'noopener,noreferrer')}
+                                        disabled={!isReady}
+                                        onClick={() => {
+                                            if (!isReady) return;
+                                            window.open(buildAttachmentUrl(file.file_path), '_blank', 'noopener,noreferrer');
+                                        }}
                                         aria-label={t('patientDetails.files.actions.open', { name: file.filename })}
                                         title={t('patientDetails.files.actions.open', { name: file.filename })}
-                                        className="inline-flex h-10 w-10 items-center justify-center rounded-control border border-border bg-surface-subtle text-text-secondary hover:text-primary-700 dark:hover:text-primary-400 hover:bg-surface-hover transition-colors"
+                                        className="inline-flex h-10 w-10 items-center justify-center rounded-control border border-border bg-surface-subtle text-text-secondary hover:text-primary-700 dark:hover:text-primary-400 hover:bg-surface-hover transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                                     >
                                         <ExternalLink size={16} aria-hidden="true" />
                                     </button>
                                     <button
                                         type="button"
+                                        disabled={isDeleting}
                                         onClick={() => handleDeleteAttachment(file.id)}
                                         aria-label={t('patientDetails.files.actions.delete', { name: file.filename })}
                                         title={t('patientDetails.files.actions.delete', { name: file.filename })}
-                                        className="inline-flex h-10 w-10 items-center justify-center rounded-control border border-border bg-surface-subtle text-text-secondary hover:text-rose-700 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors"
+                                        className="inline-flex h-10 w-10 items-center justify-center rounded-control border border-border bg-surface-subtle text-text-secondary hover:text-rose-700 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                                     >
                                         <Trash2 size={16} aria-hidden="true" />
                                     </button>

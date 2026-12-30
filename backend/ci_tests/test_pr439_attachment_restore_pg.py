@@ -904,7 +904,6 @@ def test_pr439_t064_cold_restore_fresh_cluster_filesystem_object_store_negative_
     clinic_a = _seed_clinic(pg15_env["system_url"], tag="t064a", tz="Asia/Riyadh")
     clinic_b = _seed_clinic(pg15_env["system_url"], tag="t064b", tz="UTC")
     tid_a, tid_b = clinic_a["tenant_id"], clinic_b["tenant_id"]
-    _connect_clinic_drive(pg15_env["system_url"], tenant_id=tid_a, status="connected")
 
     former_username = f"dr_former_{uuid.uuid4().hex[:8]}"
     former_id = int(
@@ -982,6 +981,21 @@ def test_pr439_t064_cold_restore_fresh_cluster_filesystem_object_store_negative_
         client_a, _ = await _login_client(clinic_a["admin_username"])
         client_b, _ = await _login_client(clinic_b["admin_username"])
         try:
+            # Upload 1 legacy local PDF before connecting Google Drive.
+            r_pdf = await client_a.post(
+                "/api/v1/upload",
+                params={"patient_id": pat_a},
+                files={"file": ("referral.pdf", pdf_bytes, "application/pdf")},
+            )
+            assert r_pdf.status_code == 200, r_pdf.text
+            pdf_rel_path = r_pdf.json()["file_path"]
+            r_pdf_get = await client_a.get(f"/api/v1/upload/file/{pdf_rel_path}")
+            assert r_pdf_get.status_code == 200, r_pdf_get.text
+            assert r_pdf_get.content == pdf_bytes
+            assert (upload_root / pdf_rel_path).read_bytes() == pdf_bytes
+
+            _connect_clinic_drive(pg15_env["system_url"], tenant_id=tid_a, status="connected")
+
             drive_records: dict[str, tuple[str, bytes]] = {}
             for label, blob in png_specs:
                 resp = await client_a.post(
@@ -1007,19 +1021,6 @@ def test_pr439_t064_cold_restore_fresh_cluster_filesystem_object_store_negative_
             sample_uuid = drive_records["ok"][0]
             r_b_stat = await client_b.get(f"/api/v1/upload/drive/{sample_uuid}/status")
             assert r_b_stat.status_code == 404, r_b_stat.text
-
-            # Upload 1 legacy local PDF even while Drive is connected (non-image routes locally).
-            r_pdf = await client_a.post(
-                "/api/v1/upload",
-                params={"patient_id": pat_a},
-                files={"file": ("referral.pdf", pdf_bytes, "application/pdf")},
-            )
-            assert r_pdf.status_code == 200, r_pdf.text
-            pdf_rel_path = r_pdf.json()["file_path"]
-            r_pdf_get = await client_a.get(f"/api/v1/upload/file/{pdf_rel_path}")
-            assert r_pdf_get.status_code == 200, r_pdf_get.text
-            assert r_pdf_get.content == pdf_bytes
-            assert (upload_root / pdf_rel_path).read_bytes() == pdf_bytes
 
             # Export real authenticated encrypted archive via HTTP and persist to disk.
             r_arch = await client_a.get("/api/v1/settings/backup/archive")

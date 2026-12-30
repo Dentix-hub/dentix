@@ -23,7 +23,7 @@ def _now():
     return datetime.now(timezone.utc)
 
 
-async def stage_image_upload(db, *, tenant, user, patient_id, filename, mime, note, content, request_key):
+def _validate_stage_prerequisites(request_key: str) -> None:
     if not isinstance(request_key, str) or not 1 <= len(request_key) <= 128 or request_key.strip() != request_key:
         raise ValueError('مفتاح رفع الصورة غير صالح')
     import os
@@ -35,37 +35,79 @@ async def stage_image_upload(db, *, tenant, user, patient_id, filename, mime, no
         raise ValueError('إعدادات تشفير الصور غير مكتملة') from exc
     if get_encryption_manager()._key != configured_key:
         raise ValueError('إعدادات تشفير الصور غير مكتملة')
-    prepared = await drive_io(prepare_image, content, mime)
+
+
+async def _resolve_existing_staged_attachment(
+    db,
+    *,
+    tenant_id: int,
+    existing: models.TenantDataOperation,
+    fingerprint: str,
+    conflict_detail: str,
+    missing_detail: str,
+) -> models.Attachment:
+    if existing.confirmation_digest != fingerprint:
+        raise ValueError(conflict_detail)
+    attachment = (await db.execute(select(models.Attachment).where(
+        models.Attachment.tenant_id == tenant_id,
+        models.Attachment.storage_uuid == existing.id,
+    ))).scalar_one_or_none()
+    if attachment is None:
+        raise ValueError(missing_detail)
+    return attachment
+
+
+async def _stage_drive_attachment_upload(
+    db,
+    *,
+    tenant,
+    user,
+    patient_id,
+    filename,
+    mime,
+    note,
+    original,
+    size,
+    sha256,
+    thumbnail,
+    thumbnail_sha256,
+    request_key,
+    conflict_detail,
+    missing_detail,
+):
     expected_generation = tenant.google_connection_generation
     tenant = (await db.execute(select(models.Tenant).where(models.Tenant.id == tenant.id).with_for_update())).scalar_one()
     await db.refresh(tenant)
     if tenant.google_connection_status != 'connected' or tenant.google_connection_generation != expected_generation or not tenant.google_refresh_token or not tenant.google_image_folder_id or not tenant.google_account_sub:
         raise DriveFailure('reconnect')
-    fingerprint = hashlib.sha256(json.dumps({'patient_id': patient_id, 'actor_id': user.id, 'sha256': prepared['sha256'], 'filename': filename, 'note': note}, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+    fingerprint = hashlib.sha256(json.dumps({'patient_id': patient_id, 'actor_id': user.id, 'sha256': sha256, 'filename': filename, 'note': note}, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
     existing = (await db.execute(select(models.TenantDataOperation).where(
         models.TenantDataOperation.tenant_id == tenant.id, models.TenantDataOperation.kind == 'drive_image_upload',
         models.TenantDataOperation.request_key == request_key,
     ))).scalar_one_or_none()
     if existing:
-        if existing.confirmation_digest != fingerprint:
-            raise ValueError('مفتاح الرفع مستخدم لصورة أخرى')
-        return (await db.execute(select(models.Attachment).where(
-            models.Attachment.tenant_id == tenant.id, models.Attachment.storage_uuid == existing.id,
-        ))).scalar_one()
+        return await _resolve_existing_staged_attachment(
+            db,
+            tenant_id=tenant.id,
+            existing=existing,
+            fingerprint=fingerprint,
+            conflict_detail=conflict_detail,
+            missing_detail=missing_detail,
+        )
     storage_uuid = str(uuid.uuid4())
     now = _now()
-    encrypted = get_encryption_manager().encrypt(json.dumps({
-        'original': base64.b64encode(prepared['original']).decode('ascii'),
-        'thumbnail': base64.b64encode(prepared['thumbnail']).decode('ascii'),
-    }, separators=(',', ':')))
+    payload_dict = {'original': base64.b64encode(original).decode('ascii')}
+    if thumbnail is not None:
+        payload_dict['thumbnail'] = base64.b64encode(thumbnail).decode('ascii')
+    encrypted = get_encryption_manager().encrypt(json.dumps(payload_dict, separators=(',', ':')))
     attachment = models.Attachment(tenant_id=tenant.id, patient_id=patient_id, filename=filename,
         file_type=mime, note=note, file_path=f'/api/v1/upload/drive/{storage_uuid}/content',
         storage_provider='google_drive', storage_uuid=storage_uuid, storage_status='pending',
-        original_size=prepared['size'], original_sha256=prepared['sha256'],
-        thumbnail_sha256=prepared['thumbnail_sha256'], google_account_sub=tenant.google_account_sub,
+        original_size=size, original_sha256=sha256,
+        thumbnail_sha256=thumbnail_sha256, google_account_sub=tenant.google_account_sub,
         connection_generation=tenant.google_connection_generation)
     operation = models.TenantDataOperation(id=storage_uuid, tenant_id=tenant.id, actor_id=user.id,
-        kind='drive_image_upload', status='queued', request_key=request_key, archive_digest=prepared['sha256'],
+        kind='drive_image_upload', status='queued', request_key=request_key, archive_digest=sha256,
         confirmation_digest=fingerprint, encrypted_payload=encrypted, connection_generation=tenant.google_connection_generation,
         created_at=now, updated_at=now, expires_at=now + timedelta(hours=24))
     db.add_all([attachment, operation])
@@ -78,14 +120,70 @@ async def stage_image_upload(db, *, tenant, user, patient_id, filename, mime, no
         existing = (await db.execute(select(models.TenantDataOperation).where(
             models.TenantDataOperation.tenant_id == tenant.id, models.TenantDataOperation.kind == 'drive_image_upload',
             models.TenantDataOperation.request_key == request_key,
-        ))).scalar_one()
-        if existing.confirmation_digest != fingerprint:
-            raise ValueError('مفتاح الرفع مستخدم لصورة أخرى')
-        attachment = (await db.execute(select(models.Attachment).where(
-            models.Attachment.tenant_id == tenant.id, models.Attachment.storage_uuid == existing.id,
-        ))).scalar_one()
+        ))).scalar_one_or_none()
+        if existing is None:
+            raise ValueError(conflict_detail)
+        attachment = await _resolve_existing_staged_attachment(
+            db,
+            tenant_id=tenant.id,
+            existing=existing,
+            fingerprint=fingerprint,
+            conflict_detail=conflict_detail,
+            missing_detail=missing_detail,
+        )
     await db.refresh(attachment)
     return attachment
+
+
+async def stage_image_upload(db, *, tenant, user, patient_id, filename, mime, note, content, request_key):
+    _validate_stage_prerequisites(request_key)
+    prepared = await drive_io(prepare_image, content, mime)
+    return await _stage_drive_attachment_upload(
+        db,
+        tenant=tenant,
+        user=user,
+        patient_id=patient_id,
+        filename=filename,
+        mime=prepared['mime'],
+        note=note,
+        original=prepared['original'],
+        size=prepared['size'],
+        sha256=prepared['sha256'],
+        thumbnail=prepared['thumbnail'],
+        thumbnail_sha256=prepared['thumbnail_sha256'],
+        request_key=request_key,
+        conflict_detail='مفتاح الرفع مستخدم لصورة أخرى',
+        missing_detail='تم حذف الصورة المرتبطة بمفتاح الرفع، يرجى المحاولة بمفتاح رفع جديد',
+    )
+
+
+async def stage_document_upload(db, *, tenant, user, patient_id, filename, mime, note, content, request_key):
+    from backend.services.file_service import ALLOWED_MIME_TYPES, MAX_FILE_SIZE_BYTES
+    _validate_stage_prerequisites(request_key)
+    if not isinstance(mime, str) or mime not in ALLOWED_MIME_TYPES or mime.startswith('image/'):
+        raise ValueError('نوع المستند غير مدعوم')
+    if not isinstance(content, (bytes, bytearray)) or not content:
+        raise ValueError('الملف فارغ')
+    raw = bytes(content)
+    if len(raw) > MAX_FILE_SIZE_BYTES:
+        raise ValueError('حجم الملف يتجاوز الحد الأقصى المسموح')
+    return await _stage_drive_attachment_upload(
+        db,
+        tenant=tenant,
+        user=user,
+        patient_id=patient_id,
+        filename=filename,
+        mime=mime,
+        note=note,
+        original=raw,
+        size=len(raw),
+        sha256=hashlib.sha256(raw).hexdigest(),
+        thumbnail=None,
+        thumbnail_sha256=None,
+        request_key=request_key,
+        conflict_detail='مفتاح الرفع مستخدم لملف آخر',
+        missing_detail='تم حذف الملف المرتبط بمفتاح الرفع، يرجى المحاولة بمفتاح رفع جديد',
+    )
 
 
 async def queue_image_delete(db, *, attachment, user):
@@ -137,7 +235,7 @@ async def _schedule_failed_upload_cleanup(db, *, attachment, actor_id):
 
 async def run_image_upload(*, tenant_id, operation_id, provider_factory=ClinicDriveProvider):
     import os
-    from backend.core.permissions import Permission, has_permission
+    from backend.core.permissions import Permission, resolve_user_permissions
     from backend.services.file_service import MAX_FILE_SIZE_BYTES
     from backend.services.visibility_service import get_visibility_service
     token = set_current_tenant_id(tenant_id)
@@ -164,7 +262,7 @@ async def run_image_upload(*, tenant_id, operation_id, provider_factory=ClinicDr
                 return
             tenant = (await db.execute(select(models.Tenant).where(models.Tenant.id == tenant_id))).scalar_one()
             actor = (await db.execute(select(models.User).where(models.User.tenant_id == tenant_id, models.User.id == op.actor_id))).scalar_one_or_none()
-            if not actor or not actor.is_active or actor.is_deleted or not has_permission(actor.role, Permission.PATIENT_UPDATE):
+            if not actor or not actor.is_active or actor.is_deleted or Permission.PATIENT_UPDATE not in resolve_user_permissions(actor):
                 raise DriveFailure('permission')
             if not await get_visibility_service(db, actor, tenant_id).can_view_patient(attachment.patient_id):
                 raise DriveFailure('permission')
@@ -179,26 +277,49 @@ async def run_image_upload(*, tenant_id, operation_id, provider_factory=ClinicDr
             op.attempts += 1
             op.updated_at = _now()
             await db.commit()
+        is_image = isinstance(mime, str) and mime.startswith('image/')
         payload = json.loads(get_encryption_manager().decrypt(encrypted, allow_plaintext_fallback=False))
         original = base64.b64decode(payload['original'], validate=True)
-        thumbnail = base64.b64decode(payload['thumbnail'], validate=True)
-        if len(original) > MAX_FILE_SIZE_BYTES or len(thumbnail) > 8 * 1024 * 1024 or hashlib.sha256(original).hexdigest() != original_digest or hashlib.sha256(thumbnail).hexdigest() != thumbnail_digest:
+        if not original or len(original) > MAX_FILE_SIZE_BYTES or hashlib.sha256(original).hexdigest() != original_digest:
             raise DriveFailure('permission')
+        if is_image:
+            if not thumbnail_digest or 'thumbnail' not in payload:
+                raise DriveFailure('permission')
+            thumbnail = base64.b64decode(payload['thumbnail'], validate=True)
+            if len(thumbnail) > 8 * 1024 * 1024 or hashlib.sha256(thumbnail).hexdigest() != thumbnail_digest:
+                raise DriveFailure('permission')
+        else:
+            if thumbnail_digest is not None or payload.get('thumbnail') is not None:
+                raise DriveFailure('permission')
+            thumbnail = None
         provider = await drive_io(provider_factory, refresh)
-        if not all(ids):
-            proposed = await drive_io(provider.reserve_ids, 2)
-            async with AsyncSessionLocal(context=RlsContext(tenant_id=tenant_id)) as db:
-                attachment = (await db.execute(select(models.Attachment).where(
-                    models.Attachment.tenant_id == tenant_id, models.Attachment.storage_uuid == operation_id,
-                ).with_for_update())).scalar_one()
-                if not attachment.drive_original_id and not attachment.drive_thumbnail_id:
-                    attachment.drive_original_id, attachment.drive_thumbnail_id = proposed
-                ids = (attachment.drive_original_id, attachment.drive_thumbnail_id)
-                await db.commit()
+        if is_image:
+            if not all(ids):
+                proposed = await drive_io(provider.reserve_ids, 2)
+                async with AsyncSessionLocal(context=RlsContext(tenant_id=tenant_id)) as db:
+                    attachment = (await db.execute(select(models.Attachment).where(
+                        models.Attachment.tenant_id == tenant_id, models.Attachment.storage_uuid == operation_id,
+                    ).with_for_update())).scalar_one()
+                    if not attachment.drive_original_id and not attachment.drive_thumbnail_id:
+                        attachment.drive_original_id, attachment.drive_thumbnail_id = proposed
+                    ids = (attachment.drive_original_id, attachment.drive_thumbnail_id)
+                    await db.commit()
+        else:
+            if not ids[0]:
+                proposed = await drive_io(provider.reserve_ids, 1)
+                async with AsyncSessionLocal(context=RlsContext(tenant_id=tenant_id)) as db:
+                    attachment = (await db.execute(select(models.Attachment).where(
+                        models.Attachment.tenant_id == tenant_id, models.Attachment.storage_uuid == operation_id,
+                    ).with_for_update())).scalar_one()
+                    if not attachment.drive_original_id:
+                        attachment.drive_original_id = proposed[0]
+                    ids = (attachment.drive_original_id, None)
+                    await db.commit()
         common = {'folder_id': folder, 'tenant_id': tenant_id, 'installation_id': installation,
                   'storage_uuid': operation_id, 'patient_id': patient_id}
         await drive_io(provider.upload_image, file_id=ids[0], variant='original', content=original, mime=mime, digest=original_digest, **common)
-        await drive_io(provider.upload_image, file_id=ids[1], variant='thumbnail', content=thumbnail, mime='image/jpeg', digest=thumbnail_digest, **common)
+        if is_image:
+            await drive_io(provider.upload_image, file_id=ids[1], variant='thumbnail', content=thumbnail, mime='image/jpeg', digest=thumbnail_digest, **common)
         async with AsyncSessionLocal(context=RlsContext(tenant_id=tenant_id)) as db:
             op = await _get_operation(db, tenant_id, operation_id)
             attachment = (await db.execute(select(models.Attachment).where(

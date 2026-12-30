@@ -61,6 +61,16 @@ BLOCKED_EXTENSIONS = {
     ".svg",  # SVG can contain scripts
 }
 
+# Canonical MIME type for each allowed non-image document extension
+_DOCUMENT_EXTENSION_MIMES = {
+    ".pdf": "application/pdf",
+    ".dcm": "application/dicom",
+    ".doc": "application/msword",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".xls": "application/vnd.ms-excel",
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+}
+
 # Magic bytes signatures for common file types
 MAGIC_BYTES = {
     b"\xff\xd8\xff": "image/jpeg",
@@ -133,12 +143,12 @@ def validate_file(file: UploadFile, language: str | None = None) -> tuple[str, s
         )
 
     # 2. Check MIME type
-    content_type = file.content_type or mimetypes.guess_type(file.filename)[0] or "application/octet-stream"
+    content_type = file.content_type or mimetypes.guess_type(file.filename)[0] or _DOCUMENT_EXTENSION_MIMES.get(original_ext) or "application/octet-stream"
 
     if content_type not in ALLOWED_MIME_TYPES:
         # Be lenient with MIME types — browsers sometimes send wrong ones
         # But log it for monitoring
-        guessed = mimetypes.guess_type(file.filename)[0]
+        guessed = mimetypes.guess_type(file.filename)[0] or _DOCUMENT_EXTENSION_MIMES.get(original_ext)
         if guessed and guessed in ALLOWED_MIME_TYPES:
             content_type = guessed
             logger.info("[FILE] Corrected MIME type from '%s' to '%s'", file.content_type, content_type)
@@ -155,6 +165,21 @@ def validate_file(file: UploadFile, language: str | None = None) -> tuple[str, s
                     f"Content type '{content_type}' is not allowed",
                 ),
             )
+
+    expected_doc_mime = _DOCUMENT_EXTENSION_MIMES.get(original_ext)
+    if expected_doc_mime is not None and content_type != expected_doc_mime:
+        logger.warning(
+            "[FILE_SECURITY] Extension/MIME mismatch: '%s' declared as '%s'",
+            original_ext, content_type,
+        )
+        raise HTTPException(
+            status_code=400,
+            detail=_localized(
+                language,
+                "محتوى الملف لا يتطابق مع نوع الملف المُعلن",
+                "File content type does not match the declared file extension",
+            ),
+        )
 
     # 3. Check file size (read first chunk to verify)
     file.file.seek(0, 2)  # Seek to end
@@ -178,8 +203,8 @@ def validate_file(file: UploadFile, language: str | None = None) -> tuple[str, s
             detail=_localized(language, "الملف فارغ", "The file is empty"),
         )
 
-    # 4. Verify magic bytes & image payload decodability
-    header = file.file.read(16)
+    # 4. Verify magic bytes & image payload decodability (132 bytes covers DICOM Part 10 preamble + "DICM")
+    header = file.file.read(132)
     file.file.seek(0)
 
     _verify_magic_bytes(header, original_ext, content_type)
@@ -246,10 +271,19 @@ def _verify_magic_bytes(header: bytes, extension: str, content_type: str):
     is_image = extension in _IMAGE_EXTENSIONS or content_type.startswith("image/")
 
     # Enforce strict magic bytes for non-image document formats
+    if extension == ".dcm":
+        if len(header) < 132 or header[128:132] != b"DICM":
+            logger.warning("[FILE_SECURITY] Magic bytes mismatch for DICOM extension '%s'", extension)
+            raise HTTPException(
+                status_code=400,
+                detail="محتوى الملف لا يتطابق مع نوع الملف المُعلن",
+            )
+        return
+
     strict_doc_prefixes = {
         ".pdf": b"%PDF",
-        ".docx": b"PK",
-        ".xlsx": b"PK",
+        ".docx": b"PK\x03\x04",
+        ".xlsx": b"PK\x03\x04",
         ".doc": b"\xd0\xcf\x11\xe0",
         ".xls": b"\xd0\xcf\x11\xe0",
     }
