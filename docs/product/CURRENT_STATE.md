@@ -2,6 +2,9 @@
 # DENTIX Current State Card
 Updated by the executor at the end of every task PR (max 10 lines changed). New Claude/Argon chats start from this file.
 
+- 2026-12-31 · `feat/dashboard-today` puts today's schedule and status filters ahead of financial details on web and PWA. Lab and treatment follow-up details open in a drawer or phone sheet. Existing permissions, business-day logic and accounting calculations remain unchanged.
+- Local dashboard checks used synthetic data. At 390 × 844 the first visit started at 551 px and four sample visits fit before scrolling. The layout also passed overflow checks at widths 320, 768, 1024 and 1366.
+
 - Final local verification · Backend 3,206 passed, 0 failed, 2 skipped. Coverage 84.04% (52% required). All 23 provider capacity tests passed under coverage after isolated pool and SDK warm-up. No runtime or deadline changes.
 - Vitest 2,002 passed, 0 failed, 0 skipped across 267 files. Additional PG15 checks 47/47 fresh and 9/9 upgraded. Additional upgraded Chromium 15/15. See docs/testing/CONFIRMED_BUGS_LOCAL_ACCEPTANCE.md.
 - Material-category RLS initially skipped without a system database URL and then passed on PG15. The existing refresh-token skip remains because TestClient lacks a client host for session tracking.

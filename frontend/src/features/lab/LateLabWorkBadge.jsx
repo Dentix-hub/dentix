@@ -170,34 +170,12 @@ export function UpcomingLabAlertsPanel({ alerts = [], onOpenOrder }) {
         <section
             aria-label={t('labs.late_badge.dashboard_title', 'طلبات معمل لم تصل لمواعيد الـ 24 ساعة القادمة')}
             data-testid="upcoming-lab-alerts-panel"
-            className="min-w-0 rounded-card border border-amber-200 bg-amber-50 p-4 text-amber-900 shadow-low dark:border-amber-800/60 dark:bg-amber-950/40 dark:text-amber-100"
+            className="min-w-0"
         >
-            <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
-                <div className="flex min-w-0 items-start gap-2.5">
-                    <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-control border border-amber-300 bg-surface text-amber-700 dark:border-amber-700 dark:bg-amber-950/60 dark:text-amber-300">
-                        <FlaskConical size={16} aria-hidden="true" />
-                    </span>
-                    <div className="min-w-0">
-                        <h3 className="text-sm font-semibold">
-                            {t('labs.late_badge.dashboard_title', 'طلبات معمل لم تصل لمواعيد الـ 24 ساعة القادمة')}
-                        </h3>
-                        <p className="mt-0.5 text-xs text-amber-800 dark:text-amber-300">
-                            {t(
-                                'labs.late_badge.per_patient_note',
-                                'لهذا المريض طلب معمل لم يصل للعيادة بعد',
-                            )}
-                        </p>
-                    </div>
-                </div>
-                <span className="shrink-0 rounded-control border border-amber-300 bg-surface px-2 py-0.5 text-xs font-semibold text-amber-900 tabular-nums dark:border-amber-700 dark:bg-amber-950/60 dark:text-amber-200">
-                    {t('labs.late_badge.orders_count', {
-                        count: alerts.length,
-                        defaultValue: `${alerts.length} تنبيه`,
-                    })}
-                </span>
-            </div>
-
-            <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
+            <p className="mb-3 text-sm text-text-secondary">
+                {t('labs.late_badge.per_patient_note', 'لهذا المريض طلب معمل لم يصل للعيادة بعد')}
+            </p>
+            <div className="divide-y divide-border border-t border-border">
                 {alerts.map((alert) => {
                     const telHref = sanitizeTelHref(alert.laboratory_phone);
                     const apptTime = formatAppointmentTime(alert.appointment_date_time, isArabic);
@@ -206,16 +184,16 @@ export function UpcomingLabAlertsPanel({ alerts = [], onOpenOrder }) {
                     return (
                         <div
                             key={`${alert.appointment_id}-${alert.order_id}`}
-                            className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-control border border-amber-200 bg-surface p-3 text-xs text-text-primary dark:border-amber-800/60 dark:bg-surface-subtle"
+                            className="min-w-0 space-y-3 py-4 text-sm text-text-primary"
                         >
                             <div className="min-w-0 flex-1 space-y-0.5">
-                                <p className="truncate font-semibold" dir="auto">
+                                <p className="break-words font-bold" dir="auto">
                                     {alert.patient_name}
                                 </p>
-                                <p className="truncate text-text-secondary" dir="auto">
+                                <p className="break-words text-text-secondary" dir="auto">
                                     {[alert.work_type, alert.laboratory_name].filter(Boolean).join(' · ')}
                                 </p>
-                                <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-text-muted tabular-nums">
+                                <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-text-secondary tabular-nums">
                                     {apptTime && <span dir="ltr">{apptTime}</span>}
                                     {expectedDate && (
                                         <span>
@@ -227,24 +205,24 @@ export function UpcomingLabAlertsPanel({ alerts = [], onOpenOrder }) {
                                     )}
                                 </p>
                             </div>
-                            <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                            <div className="flex flex-wrap items-center gap-2">
                                 {telHref && (
                                     <a
                                         href={telHref}
-                                        className="inline-flex min-h-8 items-center gap-1 rounded-control border border-border bg-surface-subtle px-2.5 py-1 text-xs font-medium text-text-primary transition-colors hover:bg-surface-hover"
+                                        className="inline-flex min-h-11 items-center gap-2 rounded-control border border-border bg-surface-subtle px-2.5 py-1 text-xs font-medium text-text-primary transition-colors hover:bg-surface-hover"
                                         dir="ltr"
                                     >
-                                        <Phone size={12} aria-hidden="true" />
+                                        <Phone size={15} aria-hidden="true" />
                                         <span>{t('labs.late_badge.call_lab', 'اتصال بالمعمل')}</span>
                                     </a>
                                 )}
                                 <a
                                     href={orderHref}
                                     onClick={(event) => handleOpenOrder(event, alert)}
-                                    className="inline-flex min-h-8 items-center gap-1 rounded-control border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-900 transition-colors hover:bg-amber-100 dark:border-amber-700 dark:bg-amber-950/60 dark:text-amber-100 dark:hover:bg-amber-900/60"
+                                    className="inline-flex min-h-11 items-center gap-2 rounded-control border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-900 transition-colors hover:bg-amber-100 dark:border-amber-700 dark:bg-amber-950/60 dark:text-amber-100 dark:hover:bg-amber-900/60"
                                 >
                                     <span>{t('labs.late_badge.open_order', 'فتح الطلب')}</span>
-                                    <ExternalLink size={12} aria-hidden="true" />
+                                    <ExternalLink size={15} aria-hidden="true" />
                                 </a>
                             </div>
                         </div>

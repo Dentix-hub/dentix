@@ -8,13 +8,11 @@ import {
     TrendingUp,
     Wallet,
     ChevronLeft,
-    Home,
-    Clock,
     BarChart3,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { LazyChart } from '@/components/charts/LazyChart';
-import { motion } from '@/lib/motion';
+import DashboardPerformance from '@/features/dashboard/DashboardPerformance';
 import { queryKeys } from '@/lib/queryClient';
 import { getTodayPayments, getTodayDebtors } from '@/api';
 import { useDashboardStats } from '@/hooks/useDashboard';
@@ -22,12 +20,12 @@ import { useAppointments } from '@/hooks/useAppointments';
 import { useAuth } from '@/auth/useAuth';
 import { usePermissions } from '@/auth/usePermissions';
 import { useTenantStore } from '@/store/tenant.store';
-import { Card, Button, Badge, Modal, PageHeader, toast, AdvancedTable } from '@/shared/ui';
+import { Card, Button, Modal, PageHeader, toast, AdvancedTable } from '@/shared/ui';
 import DashboardQuickActions from '@/features/dashboard/DashboardQuickActions';
 import PatientPositionCard from '@/features/dashboard/PatientPositionCard';
 import OnboardingChecklistWidget from '@/features/onboarding/components/OnboardingChecklistWidget';
-import LateLabWorkBadge, { UpcomingLabAlertsPanel } from '@/features/lab/LateLabWorkBadge';
-import ParkedRevenueCard from '@/features/mining/ParkedRevenueCard';
+import DashboardAttention from '@/features/dashboard/DashboardAttention';
+import DashboardSchedule from '@/features/dashboard/DashboardSchedule';
 import { useUpcomingLabAlerts } from '@/hooks/useUpcomingLabAlerts';
 import { useTreatmentMiningSummary } from '@/hooks/useTreatmentMining';
 import {
@@ -50,78 +48,26 @@ import PatientModal from '@/features/patients/modals/PatientModal.jsx';
 import { msUntilNextClinicMidnight } from '@/utils/dateTime';
 
 const RevenueChart = lazy(() => import('@/features/dashboard/DashboardCharts').then(module => ({ default: module.RevenueChart })));
-const StatusChart = lazy(() => import('@/features/dashboard/DashboardCharts').then(module => ({ default: module.StatusChart })));
 
 // Tracks only the last clinic/actor scope key seen per QueryClient instance (never stores data).
 const lastDashboardScopeByClient = new WeakMap();
 
-const KPI_ICON_WELLS = {
-    primary: 'bg-primary-50 border-primary-200/70 text-primary-700 dark:bg-primary-950/50 dark:border-primary-800/60 dark:text-primary-300',
-    emerald: 'bg-emerald-50 border-emerald-200/70 text-emerald-700 dark:bg-emerald-950/50 dark:border-emerald-800/60 dark:text-emerald-300',
-    amber: 'bg-amber-50 border-amber-200/70 text-amber-800 dark:bg-amber-950/50 dark:border-amber-800/60 dark:text-amber-300',
-    teal: 'bg-teal-50 border-teal-200/70 text-teal-700 dark:bg-teal-950/50 dark:border-teal-800/60 dark:text-teal-300',
-};
-
-function getAppointmentStatusBadge(status, t) {
-    switch (status) {
-        case 'Completed':
-            return { variant: 'success', label: t('appointments.status.completed', 'Completed') };
-        case 'In-Chair':
-        case 'In Chair':
-        case 'In Progress':
-            return { variant: 'info', label: t('appointments.status.in_chair', 'In-Chair') };
-        case 'Waiting':
-        case 'Arrived':
-            return { variant: 'warning', label: t('appointments.status.waiting', 'Waiting') };
-        case 'Cancelled':
-            return { variant: 'danger', label: t('appointments.status.cancelled', 'Cancelled') };
-        case 'Postponed':
-            return { variant: 'warning', label: t('appointments.status.postponed', 'Postponed') };
-        case 'No Show':
-            return { variant: 'danger', label: t('appointments.status.no_show', 'No Show') };
-        default:
-            return { variant: 'primary', label: t('appointments.status.scheduled', status || 'Scheduled') };
-    }
-}
-
-const KpiMetricCard = memo(({ title, value, meta, icon: Icon, hero = false, tone = 'primary', valueClassName = 'text-text-primary', onClick }) => {
-    const iconWellClass = KPI_ICON_WELLS[tone] || KPI_ICON_WELLS.primary;
-    return (
-        <button
-            type="button"
-            onClick={onClick}
-            className={`group flex w-full min-w-0 flex-col justify-between rounded-card border border-border text-start shadow-low transition-colors duration-fast hover:border-primary-300 dark:hover:border-primary-700 hover:shadow-low focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus ${
-                hero
-                    ? 'border-t-[3px] border-t-primary-700 dark:border-t-primary-400 bg-primary-50/40 dark:bg-primary-950/20 min-h-[124px] p-5 lg:col-span-2'
-                    : 'bg-surface min-h-[112px] p-4'
-            }`}
-        >
-            <span className="flex w-full items-center justify-between gap-2">
-                <span className="min-w-0 break-words text-xs font-medium text-text-secondary sm:text-sm">
-                    {title}
-                </span>
-                <span className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-control border ${iconWellClass}`}>
-                    <Icon size={18} aria-hidden="true" />
-                </span>
-            </span>
-            <span className="mt-3 min-w-0">
-                <strong
-                    className={`block min-w-0 break-words font-bold tracking-tight tabular-nums ${
-                        hero ? 'text-2xl sm:text-3xl' : 'text-xl sm:text-2xl'
-                    } ${valueClassName}`}
-                    dir="auto"
-                >
-                    {value}
-                </strong>
-                {meta ? (
-                    <span className="mt-1 block truncate text-xs text-text-muted">
-                        {meta}
-                    </span>
-                ) : null}
-            </span>
-        </button>
-    );
-});
+const KpiMetricCard = memo(({ title, value, meta, icon: Icon, iconClassName, onClick }) => (
+    <button
+        type="button"
+        onClick={onClick}
+        className="flex min-w-0 flex-col items-start justify-center gap-1 bg-surface px-3 py-2 text-start hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus sm:px-5 sm:py-4"
+    >
+        <span className="flex items-center gap-1.5 text-xs font-medium text-text-secondary sm:text-sm">
+            <Icon size={16} aria-hidden="true" className={`shrink-0 ${iconClassName}`} />
+            {title}
+        </span>
+        <strong className="max-w-full break-words text-xl font-bold tabular-nums text-text-primary sm:text-2xl" dir="auto">
+            {value}
+        </strong>
+        <span className="sr-only">{meta}</span>
+    </button>
+));
 KpiMetricCard.displayName = 'KpiMetricCard';
 
 export default function Dashboard() {
@@ -439,25 +385,32 @@ export default function Dashboard() {
         }
     }, [statsState.data?.business_date, isArabic]);
 
+    const hasPosition = canViewPatientPosition && Boolean(statsMetrics?.patientPosition);
+    const hasSummary = canViewFinancialData || hasPosition;
+    const showSchedule = todayState.status === 'ready' && todayState.todaysAppointments.length > 0;
+
+    const performance = (
+        <DashboardPerformance
+            collapsible={hasSummary && showSchedule && statusDistribution.length > 0}
+            appointmentsState={appointmentsState}
+            appointmentsRetryAction={appointmentsRetryAction}
+            statusDistribution={statusDistribution}
+            todayState={todayState}
+            todayErrorCopy={todayErrorCopy}
+            todayErrorActions={todayErrorActions}
+            statsRetryAction={statsRetryAction}
+        />
+    );
+
     return (
-        <div className="min-w-0 space-y-5 pb-8 sm:space-y-6 sm:pb-10">
+        <div className="min-w-0 space-y-3 pb-8 sm:space-y-4 sm:pb-10 max-sm:[&_h1]:text-xl">
             <PageHeader
                 title={tenant?.name || t('sidebar.dashboard')}
                 subtitle={formattedBusinessDate || t('dashboard.clinic_overview_today')}
-                breadcrumbs={[{ label: t('sidebar.dashboard'), icon: Home }]}
                 actions={<DashboardQuickActions onAddPatient={() => setIsPatientModalOpen(true)} />}
             />
 
             <OnboardingChecklistWidget />
-
-            {scopeMatches && upcomingLabAlerts.length > 0 && (
-                <UpcomingLabAlertsPanel
-                    alerts={upcomingLabAlerts}
-                    onOpenOrder={(alert) => navigate(`/patients/${alert.patient_id}?tab=labs`)}
-                />
-            )}
-
-            {scopeMatches && <ParkedRevenueCard summary={miningSummary} />}
 
             {(statsState.isStale || appointmentsState.isStale) && (
                 <div className="space-y-2.5">
@@ -486,27 +439,13 @@ export default function Dashboard() {
                 </div>
             )}
 
-            <div className="stats-grid grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5 lg:gap-4">
+            <div className={`stats-grid grid min-w-0 grid-cols-2 gap-px overflow-hidden rounded-card border border-border bg-border shadow-low ${canViewFinancialData ? 'md:grid-cols-4' : ''}`}>
                 {statsState.status === 'loading' ? (
-                    Array.from({ length: 4 }).map((_, index) => (
-                        <div
-                            key={index}
-                            className={`flex min-h-[112px] min-w-0 flex-col justify-between rounded-card border border-border bg-surface p-4 ${
-                                index === 0 ? 'sm:min-h-[124px] lg:col-span-2 lg:p-5' : ''
-                            }`}
-                        >
-                            <div className="flex items-center justify-between gap-2">
-                                <div className="h-3.5 w-24 rounded bg-surface-hover animate-pulse" />
-                                <div className="h-4 w-4 rounded bg-surface-hover animate-pulse" />
-                            </div>
-                            <div className="mt-4 space-y-2">
-                                <div className="h-7 w-1/2 rounded bg-surface-hover animate-pulse" />
-                                <div className="h-3 w-1/3 rounded bg-surface-hover animate-pulse" />
-                            </div>
-                        </div>
+                    Array.from({ length: canViewFinancialData ? 4 : 2 }, (_, index) => (
+                        <div key={index} className="h-[68px] animate-pulse bg-surface sm:h-[88px]" />
                     ))
                 ) : statsState.status === 'error' ? (
-                    <div className="sm:col-span-2 lg:col-span-5">
+                    <div className="col-span-full bg-surface">
                         <DashboardSourceError
                             testId="dashboard-stats-error"
                             title={statsState.isAuthError ? t('common.access_denied') : t('dashboard.stats_load_error_title')}
@@ -516,30 +455,8 @@ export default function Dashboard() {
                     </div>
                 ) : (
                     <>
-                        {canViewFinancialData && (
-                            <>
-                                <KpiMetricCard
-                                    hero
-                                    tone="emerald"
-                                    title={t('dashboard.daily_income')}
-                                    value={formatCurrency(statsMetrics.revenue)}
-                                    meta={t('dashboard.cash_collection')}
-                                    icon={Wallet}
-                                    onClick={handleRevenueClick}
-                                />
-                                <KpiMetricCard
-                                    tone="amber"
-                                    title={t('dashboard.outstanding_today')}
-                                    value={formatCurrency(statsMetrics.outstanding)}
-                                    meta={t('dashboard.to_collect')}
-                                    icon={Activity}
-                                    valueClassName={Number(statsMetrics.outstanding) > 0 ? 'text-amber-700 dark:text-amber-400' : 'text-text-primary'}
-                                    onClick={handleOutstandingClick}
-                                />
-                            </>
-                        )}
                         <KpiMetricCard
-                            tone="primary"
+                            iconClassName="text-primary-700 dark:text-primary-300"
                             title={t('dashboard.appointments_today')}
                             value={statsMetrics.appointments}
                             meta={t('dashboard.confirmed_booking')}
@@ -547,258 +464,161 @@ export default function Dashboard() {
                             onClick={() => navigate('/appointments')}
                         />
                         <KpiMetricCard
-                            tone="teal"
+                            iconClassName="text-teal-700 dark:text-teal-300"
                             title={t('dashboard.new_patients_today')}
                             value={statsMetrics.new_patients_today}
                             meta={t('dashboard.registered_today')}
                             icon={Users}
                             onClick={() => navigate('/patients')}
                         />
+                        {canViewFinancialData && (
+                            <>
+                                <KpiMetricCard
+                                    iconClassName="text-emerald-700 dark:text-emerald-300"
+                                    title={t('dashboard.daily_income')}
+                                    value={formatCurrency(statsMetrics.revenue)}
+                                    meta={t('dashboard.cash_collection')}
+                                    icon={Wallet}
+                                    onClick={handleRevenueClick}
+                                />
+                                <KpiMetricCard
+                                    iconClassName="text-amber-700 dark:text-amber-300"
+                                    title={t('dashboard.due_today')}
+                                    value={formatCurrency(statsMetrics.outstanding)}
+                                    meta={t('dashboard.to_collect')}
+                                    icon={Activity}
+                                    onClick={handleOutstandingClick}
+                                />
+                            </>
+                        )}
                     </>
                 )}
             </div>
 
-            {canViewPatientPosition && statsState.status !== 'loading' && statsState.status !== 'error' && statsMetrics?.patientPosition && (
-                <PatientPositionCard
-                    grossReceivables={statsMetrics.patientPosition.grossReceivables}
-                    patientCreditLiabilities={statsMetrics.patientPosition.patientCreditLiabilities}
-                    netPosition={statsMetrics.patientPosition.netPosition}
-                    canOpenAccounts={canViewModule('finance') && canViewModule('reports')}
-                    onOpenAccounts={() => navigate('/finance/patient-accounts')}
+            {scopeMatches && (
+                <DashboardAttention
+                    alerts={canViewModule('labs') ? upcomingLabAlerts : []}
+                    summary={canViewModule('patients') ? miningSummary : null}
+                    onOpenOrder={(alert) => navigate(`/patients/${alert.patient_id}?tab=labs`)}
                 />
             )}
 
-            <div className="grid min-w-0 grid-cols-1 gap-5 lg:grid-cols-3 lg:gap-6">
-                <div className="min-w-0 space-y-5 lg:col-span-2 lg:space-y-6">
-                    {canViewFinancialData && (
-                    <Card className="min-w-0 sm:min-h-[380px] lg:min-h-[420px]">
-                        <div className="mb-4 flex min-w-0 items-start justify-between gap-3 sm:mb-6">
-                            <div className="min-w-0">
-                                <h3 className="flex min-w-0 items-center gap-2 text-base font-semibold text-text-primary sm:text-lg">
-                                    <TrendingUp size={18} className="shrink-0 text-primary-700 dark:text-primary-400" aria-hidden="true" />
-                                    <span className="min-w-0 break-words">{t('dashboard.revenue_analysis')}</span>
-                                </h3>
-                                <p className="mt-0.5 break-words text-xs text-text-secondary sm:text-sm">{t('dashboard.revenue_growth')}</p>
-                            </div>
+            <div className="grid min-w-0 grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1.64fr)_minmax(0,1fr)]">
+                <div className="min-w-0 space-y-4">
+                    <section className="min-w-0 overflow-hidden rounded-card border border-border bg-surface shadow-low">
+                        <div className="flex min-w-0 flex-wrap items-center justify-between gap-1 px-3 pt-2 sm:px-5 sm:pt-3">
+                            <h2 className="text-sm font-bold text-text-primary min-[380px]:text-base sm:text-lg">{t('dashboard.appointments_today')}</h2>
+                            <Button variant="ghost" size="sm" className="min-h-10 gap-1 max-sm:px-1 text-primary-700 dark:text-primary-300" onClick={() => navigate('/appointments')}>
+                                {t('dashboard.view_full_schedule')}
+                                <ChevronLeft size={16} className="ltr:rotate-180" aria-hidden="true" />
+                            </Button>
                         </div>
-                        <div className="h-[230px] min-w-0 w-full sm:h-[280px] lg:h-[310px]">
-                            {statsState.status === 'loading' ? (
-                                <div className="h-full w-full rounded-card bg-surface-subtle animate-pulse" />
-                            ) : statsState.status === 'error' ? (
-                                <div className="flex h-full items-center justify-center">
-                                    <DashboardSourceError
-                                        testId="dashboard-revenue-error"
-                                        compact
-                                        title={statsState.isAuthError ? t('common.access_denied') : t('dashboard.stats_load_error_title')}
-                                        description={statsState.isAuthError ? t('dashboard.access_denied_stats') : t('dashboard.revenue_load_error_desc')}
-                                        actions={[statsRetryAction]}
-                                    />
-                                </div>
-                            ) : statsMetrics.chartData.some(point => Number(point.revenue) !== 0) ? (
-                                <div className="h-full w-full" style={{ direction: 'ltr' }}>
-                                    <LazyChart>
-                                        <RevenueChart data={statsMetrics.chartData} formatCurrency={formatCurrency} revenueLabel={t('dashboard.revenue')} />
-                                    </LazyChart>
-                                </div>
-                            ) : (
-                                <div className="flex h-full flex-col items-center justify-center gap-2.5 text-center text-text-secondary">
-                                    <div className="flex h-11 w-11 items-center justify-center rounded-control bg-surface-subtle text-text-muted">
-                                        <BarChart3 size={20} aria-hidden="true" />
-                                    </div>
-                                    <p className="text-sm">{t('dashboard.no_financial_data')}</p>
-                                </div>
-                            )}
-                        </div>
-                    </Card>
-                    )}
-
-                    <div className="grid min-w-0 grid-cols-1 gap-4 md:grid-cols-2 lg:gap-5">
-                        <Card className="min-w-0">
-                            <h4 className="mb-4 flex min-w-0 items-center gap-2 text-base font-semibold text-text-primary">
-                                <Activity className="shrink-0 text-primary-700 dark:text-primary-400" size={18} aria-hidden="true" />
-                                <span className="break-words">{t('dashboard.status_distribution')}</span>
-                            </h4>
-                            <div className="min-h-[180px] min-w-0 w-full sm:min-h-[200px]">
-                                {appointmentsState.status === 'loading' ? (
-                                    <div className="h-[180px] w-full rounded-card bg-surface-subtle animate-pulse sm:h-[200px]" />
-                                ) : appointmentsState.status === 'error' ? (
-                                    <div className="flex min-h-[180px] items-center justify-center sm:min-h-[200px]">
-                                        <DashboardSourceError
-                                            testId="dashboard-status-error"
-                                            compact
-                                            title={appointmentsState.isAuthError ? t('common.access_denied') : t('dashboard.appointments_load_error_title')}
-                                            description={appointmentsState.isAuthError ? t('dashboard.access_denied_appointments') : t('dashboard.status_load_error_desc')}
-                                            actions={[appointmentsRetryAction]}
-                                        />
-                                    </div>
-                                ) : statusDistribution.length > 0 ? (
-                                    <div className="h-[180px] w-full sm:h-[200px]" style={{ direction: 'ltr' }}>
-                                        <LazyChart>
-                                            <StatusChart data={statusDistribution} />
-                                        </LazyChart>
-                                    </div>
-                                ) : (
-                                    <div className="flex h-[180px] items-center justify-center text-sm text-text-secondary sm:h-[200px]">
-                                        {t('dashboard.no_data')}
-                                    </div>
+                        {showSchedule ? (
+                            <DashboardSchedule
+                                key={statsState.data.business_date}
+                                appointments={todayState.todaysAppointments}
+                                alertsByAppointmentId={scopeMatches && canViewModule('labs') ? alertsByAppointmentId : null}
+                                countLabel={todayCountLabel}
+                                onOpenSchedule={() => navigate('/appointments')}
+                            />
+                        ) : (
+                            <div data-testid="dashboard-today-list" className="space-y-2 p-4">
+                                {todayState.status !== 'loading' && (
+                                    <span data-testid="dashboard-today-count" className="text-sm text-text-secondary">{todayCountLabel}</span>
                                 )}
-                            </div>
-                        </Card>
-
-                        <Card className="flex min-w-0 flex-col justify-between p-5">
-                            <div>
-                                <h4 className="flex min-w-0 items-center gap-2 text-base font-semibold text-text-primary">
-                                    <TrendingUp size={18} className="shrink-0 text-primary-700 dark:text-primary-400" aria-hidden="true" />
-                                    <span className="break-words">{t('dashboard.clinic_efficiency')}</span>
-                                </h4>
-                                <p className="mt-1 break-words text-xs text-text-secondary sm:text-sm">
-                                    {t('dashboard.efficiency_description')}
-                                </p>
-                            </div>
-                            <div className="mt-5">
                                 {todayState.status === 'loading' ? (
-                                    <div className="w-full space-y-2" data-testid="dashboard-efficiency-loading">
-                                        <div className="h-7 w-16 rounded bg-surface-hover animate-pulse" />
-                                        <div className="h-2 w-full rounded-full bg-surface-hover animate-pulse" />
-                                        <div className="h-3 w-24 rounded bg-surface-hover animate-pulse" />
-                                    </div>
+                                    Array.from({ length: 5 }).map((_, index) => <div key={index} className="h-16 w-full rounded-card bg-surface-subtle animate-pulse" />)
                                 ) : todayState.status === 'error' ? (
                                     <DashboardSourceError
-                                        testId="dashboard-efficiency-error"
+                                        testId="dashboard-today-error"
                                         compact
                                         title={todayErrorCopy.title}
-                                        description={todayErrorCopy.efficiencyDesc}
+                                        description={todayErrorCopy.scheduleDesc}
                                         actions={todayErrorActions}
                                     />
                                 ) : todayState.status === 'missing_business_date' ? (
                                     <DashboardUnavailableNotice
-                                        testId="dashboard-efficiency-unavailable"
+                                        testId="dashboard-today-unavailable"
                                         compact
                                         title={t('dashboard.business_date_unavailable_title')}
-                                        description={t('dashboard.business_date_unavailable_efficiency')}
+                                        description={t('dashboard.business_date_unavailable_schedule')}
                                         action={statsRetryAction}
                                     />
                                 ) : (
-                                    <div className="space-y-3">
-                                        <div className="flex items-baseline justify-between gap-2">
-                                            <span className="min-w-0 break-words text-xs font-medium text-text-secondary">
-                                                {t('dashboard.efficiency_rate')}
-                                            </span>
-                                            <span className="shrink-0 text-2xl font-bold text-text-primary tabular-nums">
-                                                {todayState.efficiency}%
-                                            </span>
+                                    <div className="flex flex-col items-center justify-center py-8 text-center sm:py-12">
+                                        <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-control bg-surface-subtle text-text-muted">
+                                            <Calendar size={20} aria-hidden="true" />
                                         </div>
-                                        <div className="h-2 w-full overflow-hidden rounded-full bg-surface-subtle">
-                                            <motion.div
-                                                initial={{ width: 0 }}
-                                                animate={{ width: `${todayState.efficiency}%` }}
-                                                className="h-full rounded-full bg-primary-700 dark:bg-primary-400"
-                                            />
-                                        </div>
+                                        <p className="text-sm font-medium text-text-secondary">{t('dashboard.no_appointments_today')}</p>
+                                        <Button variant="ghost" size="sm" onClick={() => navigate('/appointments')} className="mt-2 min-h-10">
+                                            + {t('dashboard.add_new_appointment')}
+                                        </Button>
                                     </div>
                                 )}
                             </div>
-                        </Card>
-                    </div>
-                </div>
-
-                <div className="order-first min-w-0 space-y-5 lg:order-none lg:space-y-6">
-                    <Card className="relative flex h-full min-w-0 flex-col overflow-hidden">
-                        <div className="mb-4 flex min-w-0 items-center justify-between gap-2">
-                            <h3 className="flex min-w-0 items-center gap-2 text-base font-semibold text-text-primary">
-                                <Calendar className="shrink-0 text-primary-700 dark:text-primary-400" size={18} aria-hidden="true" />
-                                <span className="break-words">{t('dashboard.appointments_today')}</span>
-                            </h3>
-                            {todayState.status !== 'loading' && (
-                                <span
-                                    data-testid="dashboard-today-count"
-                                    className="shrink-0 rounded-control border border-primary-200 bg-primary-50 px-2.5 py-1 text-xs font-semibold text-primary-800 dark:border-primary-800/60 dark:bg-primary-950/50 dark:text-primary-300 tabular-nums"
-                                >
-                                    {todayCountLabel}
-                                </span>
-                            )}
-                        </div>
-
-                        <div
-                            data-testid="dashboard-today-list"
-                            className="max-h-[420px] min-w-0 flex-1 space-y-2 overflow-y-auto overscroll-contain pe-1 sm:max-h-[500px]"
-                        >
-                            {todayState.status === 'loading' ? (
-                                Array.from({ length: 5 }).map((_, index) => <div key={index} className="h-16 w-full rounded-card bg-surface-subtle animate-pulse" />)
-                            ) : todayState.status === 'error' ? (
-                                <DashboardSourceError
-                                    testId="dashboard-today-error"
-                                    compact
-                                    title={todayErrorCopy.title}
-                                    description={todayErrorCopy.scheduleDesc}
-                                    actions={todayErrorActions}
-                                />
-                            ) : todayState.status === 'missing_business_date' ? (
-                                <DashboardUnavailableNotice
-                                    testId="dashboard-today-unavailable"
-                                    compact
-                                    title={t('dashboard.business_date_unavailable_title')}
-                                    description={t('dashboard.business_date_unavailable_schedule')}
-                                    action={statsRetryAction}
-                                />
-                            ) : todayState.todaysAppointments.length > 0 ? (
-                                todayState.todaysAppointments.map((appointment) => {
-                                    const statusBadge = getAppointmentStatusBadge(appointment.status, t);
-                                    const apptLabAlerts = scopeMatches ? alertsByAppointmentId.get(appointment.id) : null;
-                                    return (
-                                        <div key={appointment.id} className="space-y-1.5">
-                                            <button
-                                                type="button"
-                                                onClick={() => navigate('/appointments')}
-                                                className="flex min-h-16 w-full min-w-0 items-start gap-3 rounded-card border border-border bg-surface-subtle p-3 text-start transition-colors duration-fast hover:border-border-strong hover:bg-surface-hover"
-                                            >
-                                                <span className="min-w-0 flex-1">
-                                                    <span className="flex min-w-0 flex-wrap items-center justify-between gap-1.5">
-                                                        <strong className="min-w-0 break-words text-sm font-semibold text-text-primary" dir="auto">{appointment.patient_name}</strong>
-                                                        <span className="inline-flex shrink-0 items-center gap-1.5">
-                                                            <Badge size="xs" variant={statusBadge.variant}>
-                                                                {statusBadge.label}
-                                                            </Badge>
-                                                            <span className="inline-flex items-center gap-1 rounded-control border border-border bg-surface px-2 py-0.5 text-xs font-medium text-text-secondary tabular-nums" dir="ltr">
-                                                                <Clock size={12} aria-hidden="true" />
-                                                                {new Date(appointment.date_time).toLocaleTimeString(isArabic ? 'ar-EG' : 'en-US', { hour: '2-digit', minute: '2-digit' })}
-                                                            </span>
-                                                        </span>
-                                                    </span>
-                                                    <span className="mt-1 line-clamp-2 block break-words text-xs text-text-secondary">{appointment.notes || t('appointments.table.regular_visit')}</span>
-                                                </span>
-                                            </button>
-                                            {apptLabAlerts && apptLabAlerts.length > 0 && (
-                                                <LateLabWorkBadge
-                                                    alerts={apptLabAlerts}
-                                                    compact
-                                                    onOpenOrder={(alert) => navigate(`/patients/${alert.patient_id}?tab=labs`)}
-                                                />
-                                            )}
-                                        </div>
-                                    );
-                                })
-                            ) : (
-                                <div className="flex flex-col items-center justify-center py-8 text-center sm:py-12">
-                                    <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-control bg-surface-subtle text-text-muted">
-                                        <Calendar size={20} aria-hidden="true" />
-                                    </div>
-                                    <p className="text-sm font-medium text-text-secondary">{t('dashboard.no_appointments_today')}</p>
-                                    <Button variant="ghost" size="sm" onClick={() => navigate('/appointments')} className="mt-2 min-h-10">
-                                        + {t('dashboard.add_new_appointment')}
-                                    </Button>
-                                </div>
-                            )}
-                        </div>
-
-                        {(todayState.status === 'ready') && todayState.todaysAppointments.length > 0 && (
-                            <Button variant="secondary" className="mt-4 min-h-10 w-full justify-center" onClick={() => navigate('/appointments')}>
-                                {t('dashboard.view_full_schedule')}
-                                <ChevronLeft size={16} className="me-2 rtl:rotate-180" aria-hidden="true" />
-                            </Button>
                         )}
-                    </Card>
+                    </section>
+                    {hasSummary && performance}
                 </div>
+                {hasSummary ? (
+                    <div className="min-w-0 space-y-4">
+                        {canViewFinancialData && (
+                            <Card className="min-w-0">
+                                <div className="mb-3 flex min-w-0 flex-wrap items-start justify-between gap-1">
+                                    <div className="min-w-0 flex-1">
+                                        <h3 className="flex min-w-0 items-center gap-2 text-base font-semibold text-text-primary sm:text-lg">
+                                            <TrendingUp size={18} className="shrink-0 text-primary-700 dark:text-primary-400" aria-hidden="true" />
+                                            <span className="min-w-0 break-words">{t('dashboard.revenue_analysis')}</span>
+                                        </h3>
+                                        <p className="mt-0.5 break-words text-xs text-text-secondary sm:text-sm">{t('dashboard.revenue_growth')}</p>
+                                    </div>
+                                    {canViewModule('reports') && (
+                                        <Button variant="ghost" size="sm" onClick={() => navigate('/finance/reports')}>
+                                            {t('dashboard.actions.view_analytics')}
+                                        </Button>
+                                    )}
+                                </div>
+                                <div className={statsState.status === 'error' ? 'min-w-0' : 'h-40 min-w-0 w-full'}>
+                                    {statsState.status === 'loading' ? (
+                                        <div className="h-full w-full rounded-card bg-surface-subtle animate-pulse" />
+                                    ) : statsState.status === 'error' ? (
+                                        <div className="flex h-full items-center justify-center">
+                                            <DashboardSourceError
+                                                testId="dashboard-revenue-error"
+                                                compact
+                                                title={statsState.isAuthError ? t('common.access_denied') : t('dashboard.stats_load_error_title')}
+                                                description={statsState.isAuthError ? t('dashboard.access_denied_stats') : t('dashboard.revenue_load_error_desc')}
+                                                actions={[statsRetryAction]}
+                                            />
+                                        </div>
+                                    ) : statsMetrics.chartData.some(point => Number(point.revenue) !== 0) ? (
+                                        <div className="h-full w-full" style={{ direction: 'ltr' }}>
+                                            <LazyChart>
+                                                <RevenueChart data={statsMetrics.chartData} formatCurrency={formatCurrency} revenueLabel={t('dashboard.revenue')} />
+                                            </LazyChart>
+                                        </div>
+                                    ) : (
+                                        <div className="flex h-full flex-col items-center justify-center gap-2.5 text-center text-text-secondary">
+                                            <div className="flex h-11 w-11 items-center justify-center rounded-control bg-surface-subtle text-text-muted">
+                                                <BarChart3 size={20} aria-hidden="true" />
+                                            </div>
+                                            <p className="text-sm">{t('dashboard.no_financial_data')}</p>
+                                        </div>
+                                    )}
+                                </div>
+                            </Card>
+                        )}
+                        {hasPosition && (
+                            <PatientPositionCard
+                                grossReceivables={statsMetrics.patientPosition.grossReceivables}
+                                patientCreditLiabilities={statsMetrics.patientPosition.patientCreditLiabilities}
+                                netPosition={statsMetrics.patientPosition.netPosition}
+                                canOpenAccounts={canViewModule('finance') && canViewModule('reports')}
+                                onOpenAccounts={() => navigate('/finance/patient-accounts')}
+                            />
+                        )}
+                    </div>
+                ) : performance}
             </div>
 
             <PatientModal isOpen={isPatientModalOpen} onClose={() => setIsPatientModalOpen(false)} />
