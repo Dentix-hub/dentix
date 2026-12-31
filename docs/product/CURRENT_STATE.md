@@ -2,6 +2,8 @@
 # DENTIX Current State Card
 Updated by the executor at the end of every task PR (max 10 lines changed). New Claude/Argon chats start from this file.
 
+- 2026-12-31 · `chore/ci-governance-hardening` syncs hardened `.github/workflows/cd.yml` from `main` (`#445`), adds top-level `permissions`, job `timeout-minutes`, `NOINHERIT` PG test roles, and 25-file Vitest batching in `ci.yml`, enforces explicit required checks and no-rebase policy in `branch-governance.yml`, removes unused `.github/droplet_known_hosts`, and aligns `DEVELOPMENT_WORKFLOW.md` `release/promotion-*` wording.
+
 - 2026-12-31 · `feat/dashboard-today` puts today's schedule and status filters ahead of financial details on web and PWA. Lab and treatment follow-up details open in a drawer or phone sheet. Existing permissions, business-day logic and accounting calculations remain unchanged.
 - Local dashboard checks used synthetic data. At 390 × 844 the first visit started at 551 px and four sample visits fit before scrolling. The layout also passed overflow checks at widths 320, 768, 1024 and 1366.
 
