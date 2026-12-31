@@ -3164,6 +3164,72 @@ def test_pg_durable_pending_settlement_recovers_across_services_sync_and_async(
             "max_output_tokens": 256,
         }
 
+        # Warm sync PG pools (2 concurrent conns each), Groq SDK schema compilation,
+        # and SQLAlchemy capacity statements on a separate non-interfering account/run
+        # so cold-start overhead does not consume Part 1's 0.12s deadline budget.
+        with (
+            pg.app_engine.connect() as app_c1,
+            pg.app_engine.connect() as app_c2,
+            pg.sys_engine.connect() as sys_c1,
+            pg.sys_engine.connect() as sys_c2,
+        ):
+            app_c1.execute(text("SELECT 1"))
+            app_c2.execute(text("SELECT 1"))
+            sys_c1.execute(text("SELECT 1"))
+            sys_c2.execute(text("SELECT 1"))
+        _write_profile(
+            monkeypatch,
+            tmp_path,
+            {"account_ref": "org_pg_f1_warm_sync", "limits": limits},
+            now_utc=fixed_now,
+        )
+        warm_sync_sdk = Groq(
+            api_key=os.environ["GROQ_API_KEY"],
+            base_url="https://api.groq.com",
+            http_client=httpx.Client(
+                transport=httpx.MockTransport(
+                    lambda req: httpx.Response(
+                        200,
+                        json={
+                            "id": "chatcmpl-f1-warm-sync",
+                            "object": "chat.completion",
+                            "created": 0,
+                            "model": "openai/gpt-oss-120b",
+                            "choices": [
+                                {
+                                    "index": 0,
+                                    "finish_reason": "stop",
+                                    "message": {"role": "assistant", "content": '{"ok": true}'},
+                                }
+                            ],
+                            "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+                        },
+                        request=req,
+                    )
+                ),
+                trust_env=False,
+            ),
+            max_retries=0,
+        )
+        try:
+            warm_sync_res = ProviderGateway(clock=lambda: fixed_now).execute_sync(
+                ProviderRequest(
+                    messages=_sample_messages("Warm sync SDK and PG statements"),
+                    model="openai/gpt-oss-120b",
+                    scope="scribe",
+                    timeout_seconds=5.0,
+                    tenant_id=2,
+                    user_id=201,
+                    client_request_id="f1-warm-sync",
+                    app_bind=pg.app_engine,
+                    system_bind=pg.sys_engine,
+                ),
+                transport_client=warm_sync_sdk,
+            )
+            assert warm_sync_res.outcome == ProviderOutcome.SUCCEEDED
+        finally:
+            warm_sync_sdk.close()
+
         # Part 1: Sync Scribe path (real Groq SDK + MockTransport) with day_row lock held 0.35s, timeout=0.12s
         acct_sync = "org_pg_f1_sync"
         _write_profile(
@@ -3395,8 +3461,80 @@ def test_pg_durable_pending_settlement_recovers_across_services_sync_and_async(
                 max_retries=0,
             )
             try:
-                async with sys_async.connect() as c:
-                    await c.execute(text("SELECT 1"))
+                # Warm 2 concurrent asyncpg connections per pool (lock holder + reconcile),
+                # AsyncGroq SDK, and SQLAlchemy async capacity statements on a separate
+                # non-interfering account/run before Part 2's 0.12s deadline budget.
+                async with (
+                    app_async.connect() as app_a1,
+                    app_async.connect() as app_a2,
+                    sys_async.connect() as sys_a1,
+                    sys_async.connect() as sys_a2,
+                ):
+                    await app_a1.execute(text("SELECT 1"))
+                    await app_a2.execute(text("SELECT 1"))
+                    await sys_a1.execute(text("SELECT 1"))
+                    await sys_a2.execute(text("SELECT 1"))
+
+                _write_profile(
+                    monkeypatch,
+                    tmp_path,
+                    {"account_ref": "org_pg_f1_warm_async", "limits": limits},
+                    now_utc=fixed_now,
+                )
+
+                async def _warm_async_handler(req: httpx.Request) -> httpx.Response:
+                    return httpx.Response(
+                        200,
+                        json={
+                            "id": "chatcmpl-f1-warm-async",
+                            "object": "chat.completion",
+                            "created": 0,
+                            "model": "openai/gpt-oss-20b",
+                            "choices": [
+                                {
+                                    "index": 0,
+                                    "finish_reason": "stop",
+                                    "message": {"role": "assistant", "content": '{"ok": true}'},
+                                }
+                            ],
+                            "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+                        },
+                        request=req,
+                    )
+
+                warm_async_sdk = AsyncGroq(
+                    api_key=os.environ["GROQ_API_KEY"],
+                    base_url="https://api.groq.com",
+                    http_client=httpx.AsyncClient(
+                        transport=httpx.MockTransport(_warm_async_handler), trust_env=False
+                    ),
+                    max_retries=0,
+                )
+                try:
+                    warm_async_res = await ProviderGateway(clock=lambda: fixed_now).execute_async(
+                        ProviderRequest(
+                            messages=_sample_messages("Warm async SDK and PG statements"),
+                            model="openai/gpt-oss-20b",
+                            scope="direct_analysis",
+                            timeout_seconds=5.0,
+                            tenant_id=2,
+                            user_id=201,
+                            client_request_id="f1-warm-async",
+                            app_bind=app_async,
+                            system_bind=sys_async,
+                        ),
+                        transport_client=warm_async_sdk,
+                    )
+                    assert warm_async_res.outcome == ProviderOutcome.SUCCEEDED
+                finally:
+                    await warm_async_sdk.close()
+
+                _write_profile(
+                    monkeypatch,
+                    tmp_path,
+                    {"account_ref": acct_async, "limits": limits},
+                    now_utc=fixed_now,
+                )
                 async with maker(context=RlsContext(tenant_id=1)) as db1:
                     user1 = await db1.get(models.User, 101)
                     assert user1 is not None

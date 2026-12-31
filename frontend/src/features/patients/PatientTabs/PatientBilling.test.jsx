@@ -3,6 +3,7 @@ import { render, screen, fireEvent, waitFor, within } from '@testing-library/rea
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import PatientBilling from './PatientBilling';
 import * as clinicalChargesApi from '@/api/clinicalCharges';
+import * as installmentsApi from '@/api/installments';
 import * as rootApi from '@/api';
 import { usePatientPayments, useCreatePayment, useDeletePayment } from '@/hooks/usePatientDetails';
 import { financeKeys } from '@/features/finance/queryKeys';
@@ -47,6 +48,13 @@ vi.mock('@/api/clinicalCharges', () => ({
     getPatientClinicalCharges: vi.fn(),
     invoiceClinicalCharge: vi.fn(),
     voidClinicalCharge: vi.fn(),
+}));
+
+vi.mock('@/api/installments', () => ({
+    getPatientInstallments: vi.fn(),
+    createInstallmentPlan: vi.fn(),
+    collectInstallmentPayment: vi.fn(),
+    cancelInstallmentPlan: vi.fn(),
 }));
 
 vi.mock('@/shared/ui', async () => {
@@ -139,6 +147,14 @@ vi.mock('@/shared/ui', async () => {
         DentixMenu,
         DentixMenuItem,
         TabGroup,
+        EmptyState: ({ title, action }) => <div><span>{title}</span>{action}</div>,
+        ConfirmDialog: ({ isOpen, title, message, onConfirm, confirmText }) =>
+            isOpen ? (
+                <div role="dialog" aria-label={title}>
+                    <p>{message}</p>
+                    <button type="button" onClick={onConfirm}>{confirmText}</button>
+                </div>
+            ) : null,
     };
 });
 
@@ -220,6 +236,7 @@ describe('PatientBilling Component - Pending Clinical Charges', () => {
         mockAuthState.user = { role: 'doctor' };
         mockUseTenantFeatures.mockReturnValue({ data: [] });
         rootApi.getPatientAccountAdjustments.mockRejectedValue(new Error('not mocked'));
+        installmentsApi.getPatientInstallments.mockResolvedValue({ data: { enabled: false, plans: [] } });
         rootApi.getDoctors.mockResolvedValue({ data: { doctors: [{ id: 10, full_name: 'Dr. Ali' }] } });
         rootApi.getPatients.mockResolvedValue({ data: [{ id: 202, name: 'Son Patient' }] });
         clinicalChargesApi.getPatientClinicalCharges.mockResolvedValue({
@@ -256,6 +273,43 @@ describe('PatientBilling Component - Pending Clinical Charges', () => {
         );
 
         expect(screen.queryByTestId('pending-clinical-charges-card')).not.toBeInTheDocument();
+        expect(clinicalChargesApi.getPatientClinicalCharges).not.toHaveBeenCalled();
+    });
+
+    it('does NOT fetch or render Pending Clinical Charges for clinical:none even when clinical_vnext_finance_read is ON', async () => {
+        mockUseTenantFeatures.mockReturnValue({ data: ['clinical_vnext_finance_read'] });
+        mockAuthState.user = {
+            role: 'receptionist',
+            module_access: { clinical: 'none', finance: 'write' },
+            effective_permissions: ['patient:read', 'finance:receivable:read', 'finance:payment:read'],
+        };
+
+        // 1. Explicit canViewClinical={false}
+        const { unmount } = render(
+            <PatientBilling
+                patientId={101}
+                canViewClinical={false}
+                tenantFeatures={['clinical_vnext_finance_read']}
+            />,
+            { wrapper: createWrapper() }
+        );
+
+        expect(screen.queryByTestId('pending-clinical-charges-card')).not.toBeInTheDocument();
+        expect(screen.queryByText('#501')).not.toBeInTheDocument();
+        expect(clinicalChargesApi.getPatientClinicalCharges).not.toHaveBeenCalled();
+        unmount();
+
+        // 2. Derived from authUser with clinical:none when canViewClinical prop is omitted
+        render(
+            <PatientBilling
+                patientId={101}
+                tenantFeatures={['clinical_vnext_finance_read']}
+            />,
+            { wrapper: createWrapper() }
+        );
+
+        expect(screen.queryByTestId('pending-clinical-charges-card')).not.toBeInTheDocument();
+        expect(screen.queryByText('#501')).not.toBeInTheDocument();
         expect(clinicalChargesApi.getPatientClinicalCharges).not.toHaveBeenCalled();
     });
 
@@ -401,6 +455,34 @@ describe('PatientBilling Component - Pending Clinical Charges', () => {
     it('normalizes string/number patient keys in useCreatePayment, prevents string concatenation, and invalidates finance queries', async () => {
         const paymentsOnServer = [];
         rootApi.getPatientPayments.mockImplementation(async () => ({ data: [...paymentsOnServer] }));
+        rootApi.getPatientAccountAdjustments.mockImplementation(async () => {
+            const paid = paymentsOnServer.reduce((sum, p) => sum + Number(p.amount || 0), 0);
+            const remaining = Math.max(0, 400 - paid);
+            const credit = Math.max(0, paid - 400);
+            return {
+                data: {
+                    data: {
+                        summary: {
+                            patient_id: 398,
+                            gross_treatments: 400,
+                            treatment_discounts: 0,
+                            general_discounts: 0,
+                            total_discounts: 0,
+                            net_invoiced: 400,
+                            gross_paid: paid,
+                            refunds: 0,
+                            transfers_out: 0,
+                            transfers_in: 0,
+                            net_paid: paid,
+                            account_balance: 400 - paid,
+                            outstanding_balance: remaining,
+                            credit_balance: credit,
+                        },
+                        adjustments: [],
+                    },
+                },
+            };
+        });
         rootApi.createPayment.mockImplementation(async (payload) => {
             const created = { id: 91, ...payload, amount: Number(payload.amount), date: '2026-11-28T10:00:00Z' };
             paymentsOnServer.push(created);
@@ -438,11 +520,13 @@ describe('PatientBilling Component - Pending Clinical Charges', () => {
         );
 
         await waitFor(() => expect(rootApi.getPatientPayments).toHaveBeenCalledWith('398'));
-        expect(screen.getAllByText('400').length).toBeGreaterThan(0);
         const paidCard = screen.getByText('patientDetails.billing.stats.paid').parentElement;
         const remainingCard = screen.getByText('patientDetails.billing.stats.remaining').parentElement;
-        expect(within(paidCard).getByText('0')).toBeInTheDocument();
-        expect(within(remainingCard).getByText('400')).toBeInTheDocument();
+        await waitFor(() => {
+            expect(screen.getAllByText('400').length).toBeGreaterThan(0);
+            expect(within(paidCard).getByText('0')).toBeInTheDocument();
+            expect(within(remainingCard).getByText('400')).toBeInTheDocument();
+        });
 
         fireEvent.click(screen.getByRole('button', { name: 'record-payment-398' }));
 
@@ -498,6 +582,7 @@ describe('PatientBilling Component - Account Adjustments & Role Gating', () => {
         vi.clearAllMocks();
         mockUseTenantFeatures.mockReturnValue({ data: [] });
         rootApi.getPatientAccountAdjustments.mockResolvedValue({ data: { data: ledgerFixture } });
+        installmentsApi.getPatientInstallments.mockResolvedValue({ data: { enabled: false, plans: [] } });
         rootApi.getDoctors.mockResolvedValue({
             data: { doctors: [{ id: 10, full_name: 'Dr. Ali' }] },
         });
@@ -651,6 +736,438 @@ describe('PatientBilling Component - Account Adjustments & Role Gating', () => {
         });
         expect(invalidateSpy).toHaveBeenCalledWith({
             queryKey: ['installments-due'],
+        });
+    });
+});
+
+describe('PatientBilling Component - BUG-01 Authoritative Summary, Restricted Clinical History & Refresh', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mockUseTenantFeatures.mockReturnValue({ data: [] });
+        installmentsApi.getPatientInstallments.mockResolvedValue({ data: { enabled: false, plans: [] } });
+        rootApi.getDoctors.mockResolvedValue({
+            data: { doctors: [{ id: 10, full_name: 'Dr. Ali' }] },
+        });
+        rootApi.getPatients.mockResolvedValue({
+            data: [{ id: 101, name: 'Source Patient' }, { id: 202, name: 'Dest Patient' }],
+        });
+    });
+
+    it('uses authoritative server summary for both manager and finance receptionist without clinical:read (treatment 1000, paid 250 -> remaining 750, credit 0)', async () => {
+        // Hand-worked arithmetic:
+        // gross_treatments = 1000, discounts = 0 -> net_invoiced = 1000
+        // gross_paid = 250, refunds = 0, transfers = 0 -> net_paid = 250
+        // account_balance = 1000 - 250 = 750 -> outstanding_balance = 750, credit_balance = 0
+        const summary = {
+            patient_id: 101,
+            gross_treatments: 1000,
+            treatment_discounts: 0,
+            general_discounts: 0,
+            total_discounts: 0,
+            net_invoiced: 1000,
+            gross_paid: 250,
+            refunds: 0,
+            transfers_out: 0,
+            transfers_in: 0,
+            net_paid: 250,
+            account_balance: 750,
+            outstanding_balance: 750,
+            credit_balance: 0,
+            suggested_doctor_id: 10,
+        };
+        rootApi.getPatientAccountAdjustments.mockResolvedValue({
+            data: { data: { summary, adjustments: [] } },
+        });
+
+        // 1. Finance receptionist WITHOUT clinical:read (empty history, 1 payment of 250)
+        mockAuthState.user = {
+            role: 'receptionist',
+            module_access: { clinical: 'none', finance: 'write' },
+        };
+        const { unmount } = render(
+            <PatientBilling
+                patientId={101}
+                canViewClinical={false}
+                history={[]}
+                payments={[{ id: 1, receipt_number: 1, amount: 250, date: '2026-12-01', is_voided: false }]}
+                onAddPayment={vi.fn()}
+                tenantFeatures={[]}
+            />,
+            { wrapper: createWrapper() },
+        );
+
+        const totalCard = screen.getByText('patientDetails.billing.stats.total_treatments').parentElement;
+        const paidCard = screen.getByText('patientDetails.billing.stats.paid').parentElement;
+        const remainingCard = screen.getByText('patientDetails.billing.stats.remaining').parentElement;
+
+        await waitFor(() => {
+            expect(within(totalCard).getByText('1,000')).toBeInTheDocument();
+            expect(within(paidCard).getByText('250')).toBeInTheDocument();
+            expect(within(remainingCard).getByText('750')).toBeInTheDocument();
+        });
+        expect(screen.queryByTestId('credit-balance-badge')).not.toBeInTheDocument();
+
+        // Receptionist sees restricted clinical notice (NOT empty state and NOT medical details)
+        fireEvent.click(screen.getByRole('tab', { name: 'patientDetails.billing.tabs.invoices' }));
+        expect(screen.getByTestId('billing-treatments-restricted')).toBeInTheDocument();
+        expect(screen.queryByText('patientDetails.billing.empty_treatments')).not.toBeInTheDocument();
+        unmount();
+
+        // 2. Manager WITH clinical:read sees identical server totals plus treatment details
+        mockAuthState.user = { role: 'manager' };
+        render(
+            <PatientBilling
+                patientId={101}
+                canViewClinical
+                history={[{ id: 11, date: '2026-12-01', procedure: 'Zirconia Crown', cost: 1000, discount: 0 }]}
+                payments={[{ id: 1, receipt_number: 1, amount: 250, date: '2026-12-01', is_voided: false }]}
+                onAddPayment={vi.fn()}
+                tenantFeatures={[]}
+            />,
+            { wrapper: createWrapper() },
+        );
+
+        const mgrTotalCard = screen.getByText('patientDetails.billing.stats.total_treatments').parentElement;
+        const mgrPaidCard = screen.getByText('patientDetails.billing.stats.paid').parentElement;
+        const mgrRemainingCard = screen.getByText('patientDetails.billing.stats.remaining').parentElement;
+        await waitFor(() => {
+            expect(within(mgrTotalCard).getByText('1,000')).toBeInTheDocument();
+            expect(within(mgrPaidCard).getByText('250')).toBeInTheDocument();
+            expect(within(mgrRemainingCard).getByText('750')).toBeInTheDocument();
+        });
+        expect(screen.queryByTestId('credit-balance-badge')).not.toBeInTheDocument();
+        expect(screen.getByText(/Zirconia Crown/)).toBeInTheDocument();
+    });
+
+    it('uses server summary directly for invoice 1000, discount 100, paid 950 -> net 900, credit 50, remaining 0 without double-applying adjustments', async () => {
+        // Hand-worked arithmetic:
+        // gross_treatments = 1000, general_discounts = 100 -> net_invoiced = 900
+        // gross_paid = 950 -> net_paid = 950
+        // account_balance = 900 - 950 = -50 -> outstanding_balance = 0, credit_balance = 50
+        mockAuthState.user = { role: 'manager' };
+        rootApi.getPatientAccountAdjustments.mockResolvedValue({
+            data: {
+                data: {
+                    summary: {
+                        patient_id: 101,
+                        gross_treatments: 1000,
+                        treatment_discounts: 0,
+                        general_discounts: 100,
+                        total_discounts: 100,
+                        net_invoiced: 900,
+                        gross_paid: 950,
+                        refunds: 0,
+                        transfers_out: 0,
+                        transfers_in: 0,
+                        net_paid: 950,
+                        account_balance: -50,
+                        outstanding_balance: 0,
+                        credit_balance: 50,
+                        suggested_doctor_id: 10,
+                    },
+                    adjustments: [],
+                },
+            },
+        });
+
+        render(
+            <PatientBilling
+                patientId={101}
+                canViewClinical
+                history={[{ id: 1, date: '2026-12-01', procedure: 'Crown', cost: 1000, discount: 0 }]}
+                payments={[{ id: 2, receipt_number: 2, date: '2026-12-01', amount: 950, is_voided: false }]}
+                tenantFeatures={[]}
+            />,
+            { wrapper: createWrapper() },
+        );
+
+        const totalCard = screen.getByText('patientDetails.billing.stats.total_treatments').parentElement;
+        const paidCard = screen.getByText('patientDetails.billing.stats.paid').parentElement;
+        const remainingCard = screen.getByText('patientDetails.billing.stats.remaining').parentElement;
+
+        await waitFor(() => {
+            expect(within(totalCard).getByText('900')).toBeInTheDocument();
+            expect(within(paidCard).getByText('950')).toBeInTheDocument();
+            expect(within(remainingCard).getByText('0')).toBeInTheDocument();
+            expect(screen.getByTestId('credit-balance-badge')).toHaveTextContent('50');
+        });
+    });
+
+    it('shows error + retry and disables balance-dependent actions without showing zero or fake credit when summary fails while payments succeed', async () => {
+        mockAuthState.user = { role: 'manager' };
+        installmentsApi.getPatientInstallments.mockResolvedValue({
+            data: { enabled: true, plans: [] },
+        });
+        rootApi.getPatientAccountAdjustments
+            .mockRejectedValueOnce(new Error('Summary service unavailable'))
+            .mockResolvedValueOnce({
+                data: {
+                    data: {
+                        summary: {
+                            patient_id: 101,
+                            gross_treatments: 1000,
+                            treatment_discounts: 0,
+                            general_discounts: 0,
+                            total_discounts: 0,
+                            net_invoiced: 1000,
+                            gross_paid: 250,
+                            refunds: 0,
+                            transfers_out: 0,
+                            transfers_in: 0,
+                            net_paid: 250,
+                            account_balance: 750,
+                            outstanding_balance: 750,
+                            credit_balance: 0,
+                            suggested_doctor_id: 10,
+                        },
+                        adjustments: [],
+                    },
+                },
+            });
+
+        const onAddPayment = vi.fn();
+        render(
+            <PatientBilling
+                patientId={101}
+                canViewClinical={false}
+                history={[]}
+                payments={[{ id: 1, receipt_number: 5, date: '2026-12-01', amount: 250, is_voided: false }]}
+                onAddPayment={onAddPayment}
+                tenantFeatures={[]}
+            />,
+            { wrapper: createWrapper() },
+        );
+
+        await waitFor(() => {
+            expect(screen.getByTestId('billing-summary-error')).toBeInTheDocument();
+        });
+
+        // Never assume zero or synthesize a fake 250 credit balance from incomplete data
+        expect(screen.queryByTestId('credit-balance-badge')).not.toBeInTheDocument();
+        const totalCard = screen.getByText('patientDetails.billing.stats.total_treatments').parentElement;
+        const paidCard = screen.getByText('patientDetails.billing.stats.paid').parentElement;
+        const remainingCard = screen.getByText('patientDetails.billing.stats.remaining').parentElement;
+        expect(within(totalCard).queryByText('0')).not.toBeInTheDocument();
+        expect(within(paidCard).queryByText('250')).not.toBeInTheDocument();
+        expect(within(remainingCard).queryByText('0')).not.toBeInTheDocument();
+
+        // Balance-dependent actions are disabled until summary recovers
+        expect(screen.getByRole('button', { name: 'patientDetails.billing.add_payment' })).toBeDisabled();
+        expect(screen.getByTestId('btn-account-adjustments-menu')).toBeDisabled();
+        await waitFor(() => {
+            expect(screen.getByTestId('btn-split-installments')).toBeDisabled();
+        });
+
+        // Payments list still shows the loaded payment receipt
+        expect(screen.getByText('#5')).toBeInTheDocument();
+
+        // Clicking Retry recovers authoritative summary and re-enables actions
+        fireEvent.click(screen.getByTestId('btn-retry-billing-summary'));
+        await waitFor(() => {
+            expect(screen.queryByTestId('billing-summary-error')).not.toBeInTheDocument();
+            expect(within(totalCard).getByText('1,000')).toBeInTheDocument();
+            expect(within(paidCard).getByText('250')).toBeInTheDocument();
+            expect(within(remainingCard).getByText('750')).toBeInTheDocument();
+        });
+        expect(screen.getByRole('button', { name: 'patientDetails.billing.add_payment' })).not.toBeDisabled();
+        expect(screen.getByTestId('btn-account-adjustments-menu')).not.toBeDisabled();
+        expect(screen.getByTestId('btn-split-installments')).not.toBeDisabled();
+    });
+
+    it('refreshes server summary after collecting 75 installment following two 50 payments on 1000 treatment (paid 175, remaining 825, plan paid 75)', async () => {
+        // Hand-worked arithmetic:
+        // Treatment = 1000; prior regular payments = 50 + 50 = 100 -> initial net_paid = 100, remaining = 900
+        // Collect 75 on installment plan -> total net_paid = 100 + 75 = 175, remaining = 1000 - 175 = 825
+        // Installment plan's own paid_amount = 75.00 (remaining_amount = 925.00)
+        mockAuthState.user = {
+            role: 'receptionist',
+            module_access: { clinical: 'none', finance: 'write' },
+        };
+        let collected = false;
+        rootApi.getPatientAccountAdjustments.mockImplementation(async () => ({
+            data: {
+                data: {
+                    summary: {
+                        patient_id: 101,
+                        gross_treatments: 1000,
+                        treatment_discounts: 0,
+                        general_discounts: 0,
+                        total_discounts: 0,
+                        net_invoiced: 1000,
+                        gross_paid: collected ? 175 : 100,
+                        refunds: 0,
+                        transfers_out: 0,
+                        transfers_in: 0,
+                        net_paid: collected ? 175 : 100,
+                        account_balance: collected ? 825 : 900,
+                        outstanding_balance: collected ? 825 : 900,
+                        credit_balance: 0,
+                        suggested_doctor_id: 10,
+                    },
+                    adjustments: [],
+                },
+            },
+        }));
+
+        const buildPlan = (isCollected) => ({
+            id: 55,
+            title: 'Treatment Plan',
+            status: 'active',
+            total_amount: '1000.00',
+            paid_amount: isCollected ? '75.00' : '0.00',
+            remaining_amount: isCollected ? '925.00' : '1000.00',
+            items: [
+                {
+                    id: 551,
+                    sequence_no: 1,
+                    due_date: '2026-12-20',
+                    amount: '75.00',
+                    paid_amount: isCollected ? '75.00' : '0.00',
+                    remaining_amount: isCollected ? '0.00' : '75.00',
+                    status: isCollected ? 'paid' : 'pending',
+                },
+            ],
+        });
+
+        installmentsApi.getPatientInstallments.mockImplementation(async () => ({
+            data: { enabled: true, plans: [buildPlan(collected)] },
+        }));
+        installmentsApi.collectInstallmentPayment.mockImplementation(async () => {
+            collected = true;
+            return { data: { payment_id: 901, plan: buildPlan(true) } };
+        });
+
+        render(
+            <PatientBilling
+                patientId={101}
+                canViewClinical={false}
+                history={[]}
+                payments={[
+                    { id: 1, receipt_number: 1, amount: 50, date: '2026-12-01', is_voided: false },
+                    { id: 2, receipt_number: 2, amount: 50, date: '2026-12-02', is_voided: false },
+                ]}
+                tenantFeatures={[]}
+            />,
+            { wrapper: createWrapper() },
+        );
+
+        const paidCard = screen.getByText('patientDetails.billing.stats.paid').parentElement;
+        const remainingCard = screen.getByText('patientDetails.billing.stats.remaining').parentElement;
+
+        await waitFor(() => {
+            expect(within(paidCard).getByText('100')).toBeInTheDocument();
+            expect(within(remainingCard).getByText('900')).toBeInTheDocument();
+        });
+
+        fireEvent.click(await screen.findByTestId('btn-collect-item-551'));
+        fireEvent.click(screen.getByRole('button', { name: 'تأكيد التحصيل' }));
+
+        await waitFor(() => {
+            expect(within(paidCard).getByText('175')).toBeInTheDocument();
+            expect(within(remainingCard).getByText('825')).toBeInTheDocument();
+        });
+        expect(screen.queryByTestId('credit-balance-badge')).not.toBeInTheDocument();
+        const planCard = screen.getByTestId('installment-plan-55');
+        expect(planCard).toHaveTextContent('75.00');
+        expect(planCard).not.toHaveTextContent('175');
+    });
+
+    it('shows loading state and disables balance-dependent actions while summary is pending (never assumes zero)', async () => {
+        mockAuthState.user = { role: 'manager' };
+        installmentsApi.getPatientInstallments.mockResolvedValue({
+            data: { enabled: true, plans: [] },
+        });
+        rootApi.getPatientAccountAdjustments.mockImplementation(() => new Promise(() => {}));
+
+        render(
+            <PatientBilling
+                patientId={101}
+                canViewClinical={false}
+                history={[]}
+                payments={[{ id: 1, receipt_number: 1, amount: 250, date: '2026-12-01', is_voided: false }]}
+                onAddPayment={vi.fn()}
+                tenantFeatures={[]}
+            />,
+            { wrapper: createWrapper() },
+        );
+
+        expect(screen.getByTestId('billing-summary-loading')).toBeInTheDocument();
+        expect(screen.queryByTestId('credit-balance-badge')).not.toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'patientDetails.billing.add_payment' })).toBeDisabled();
+        expect(screen.getByTestId('btn-account-adjustments-menu')).toBeDisabled();
+        await waitFor(() => {
+            expect(screen.getByTestId('btn-split-installments')).toBeDisabled();
+        });
+    });
+
+    it('refreshes server summary without manual reload after applying general discount and does not double-apply discounts/transfers', async () => {
+        // Hand-worked arithmetic:
+        // Initial: gross_treatments=1000, general_discounts=0 -> net_invoiced=1000;
+        //          gross_paid=500, refunds=50, transfers_in=200, transfers_out=100 -> net_paid=550;
+        //          outstanding_balance=450, credit_balance=0
+        // After 100 general discount: net_invoiced=900, net_paid=550, outstanding_balance=350, credit_balance=0
+        mockAuthState.user = { role: 'manager' };
+        let discountApplied = false;
+        rootApi.getPatientAccountAdjustments.mockImplementation(async () => ({
+            data: {
+                data: {
+                    summary: {
+                        patient_id: 101,
+                        gross_treatments: 1000,
+                        treatment_discounts: 0,
+                        general_discounts: discountApplied ? 100 : 0,
+                        total_discounts: discountApplied ? 100 : 0,
+                        net_invoiced: discountApplied ? 900 : 1000,
+                        gross_paid: 500,
+                        refunds: 50,
+                        transfers_out: 100,
+                        transfers_in: 200,
+                        net_paid: 550,
+                        account_balance: discountApplied ? 350 : 450,
+                        outstanding_balance: discountApplied ? 350 : 450,
+                        credit_balance: 0,
+                        suggested_doctor_id: 10,
+                    },
+                    adjustments: [],
+                },
+            },
+        }));
+        rootApi.createPatientGeneralDiscount.mockImplementation(async () => {
+            discountApplied = true;
+            return { data: { data: { id: 99 } } };
+        });
+
+        render(
+            <PatientBilling
+                patientId={101}
+                canViewClinical
+                history={[{ id: 1, date: '2026-12-01', procedure: 'Crown', cost: 1000, discount: 0 }]}
+                payments={[{ id: 2, receipt_number: 2, date: '2026-12-01', amount: 500, is_voided: false }]}
+                tenantFeatures={[]}
+            />,
+            { wrapper: createWrapper() },
+        );
+
+        const totalCard = screen.getByText('patientDetails.billing.stats.total_treatments').parentElement;
+        const paidCard = screen.getByText('patientDetails.billing.stats.paid').parentElement;
+        const remainingCard = screen.getByText('patientDetails.billing.stats.remaining').parentElement;
+
+        await waitFor(() => {
+            expect(within(totalCard).getByText('1,000')).toBeInTheDocument();
+            expect(within(paidCard).getByText('550')).toBeInTheDocument();
+            expect(within(remainingCard).getByText('450')).toBeInTheDocument();
+        });
+
+        fireEvent.click(screen.getByTestId('btn-account-adjustments-menu'));
+        fireEvent.click(screen.getByTestId('btn-general-discount'));
+        const dialog = screen.getByRole('dialog');
+        fireEvent.change(within(dialog).getByLabelText('Amount'), { target: { value: '100' } });
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+
+        await waitFor(() => {
+            expect(within(totalCard).getByText('900')).toBeInTheDocument();
+            expect(within(paidCard).getByText('550')).toBeInTheDocument();
+            expect(within(remainingCard).getByText('350')).toBeInTheDocument();
         });
     });
 });

@@ -4,7 +4,24 @@ import uuid
 from pathlib import PurePosixPath
 from urllib.parse import urlparse
 
+from backend.services.file_service import ALLOWED_MIME_TYPES
 from backend.services.tenant_archive import ArchiveError
+
+SUPPORTED_DRIVE_DOCUMENT_MIMES = frozenset(
+    mime for mime in ALLOWED_MIME_TYPES if not mime.startswith('image/')
+)
+
+
+def is_supported_drive_document_mime(file_type: object) -> bool:
+    """Return True only for recognized supported non-image document MIME types."""
+    return isinstance(file_type, str) and file_type in SUPPORTED_DRIVE_DOCUMENT_MIMES
+
+
+def drive_attachment_requires_thumbnail(row: dict) -> bool:
+    """Require a Drive thumbnail unless the row is a recognized document without thumbnail metadata."""
+    if row.get('drive_thumbnail_id') is not None or row.get('thumbnail_sha256') is not None:
+        return True
+    return not is_supported_drive_document_mime(row.get('file_type'))
 
 
 def validate_attachment_metadata(data, tenant_id):
@@ -39,10 +56,15 @@ def validate_attachment_metadata(data, tenant_id):
             if not isinstance(row.get('google_account_sub'), str) or not row['google_account_sub']:
                 raise ArchiveError('حساب الصورة غير صالح')
             if row.get('storage_status') == 'ready':
-                if any(not isinstance(row.get(key), str) or not row[key] for key in ('drive_original_id', 'drive_thumbnail_id')):
+                if not isinstance(row.get('drive_original_id'), str) or not row['drive_original_id']:
                     raise ArchiveError('مرجع ملف الصورة غير صالح')
-                if any(not re.fullmatch(r'[0-9a-f]{64}', row.get(key) or '') for key in ('original_sha256', 'thumbnail_sha256')):
+                if not re.fullmatch(r'[0-9a-f]{64}', row.get('original_sha256') or ''):
                     raise ArchiveError('بصمة الصورة غير صالحة')
+                if drive_attachment_requires_thumbnail(row):
+                    if not isinstance(row.get('drive_thumbnail_id'), str) or not row['drive_thumbnail_id']:
+                        raise ArchiveError('مرجع ملف الصورة غير صالح')
+                    if not re.fullmatch(r'[0-9a-f]{64}', row.get('thumbnail_sha256') or ''):
+                        raise ArchiveError('بصمة الصورة غير صالحة')
                 if not isinstance(row.get('original_size'), int) or isinstance(row['original_size'], bool) or row['original_size'] <= 0:
                     raise ArchiveError('حجم الصورة غير صالح')
         else:

@@ -1,4 +1,6 @@
 import { api } from './apiClient';
+import { useAuthStore } from '../store/auth.store';
+import { useTenantStore } from '../store/tenant.store';
 
 export const getCareSessionMaterialSuggestions = (patientId, workItemId) =>
     api.get(`/api/v1/patients/${patientId}/clinical-work-items/${workItemId}/material-suggestions`);
@@ -56,22 +58,237 @@ export const getPrescriptionPrint = (prescriptionId) => api.get(`/api/v1/prescri
 export const createPrescription = (data) => api.post('/api/v1/prescriptions', data);
 
 export const getAttachments = (patientId) => api.get(`/api/v1/patients/${patientId}/attachments`);
-const attachmentRequestKeys = new WeakMap();
-export const uploadAttachment = (patientId, file) => {
-    if (!attachmentRequestKeys.has(file)) attachmentRequestKeys.set(file, globalThis.crypto.randomUUID());
-    const formData = new FormData();
-    formData.append('file', file);
-    return api.post('/api/v1/upload', formData, {
-        params: { patient_id: patientId },
-        headers: { 'Content-Type': 'multipart/form-data', 'Idempotency-Key': attachmentRequestKeys.get(file) },
+const MAX_PENDING_ATTACHMENT_RECORDS = 64;
+const MAX_FINGERPRINT_BYTES = 10 * 1024 * 1024;
+const MAX_PENDING_BYTE_BYTES = 16 * 1024 * 1024;
+const pendingAttachmentRecords = [];
+const fallbackAttachmentUploads = new WeakMap();
+const inFlightByFile = new WeakMap();
+
+const normalizeScopePart = (value) => (
+    value === null || value === undefined || value === '' ? '' : String(value)
+);
+
+const readState = (store, key) => {
+    try {
+        return store?.getState?.()?.[key] ?? null;
+    } catch {
+        return null;
+    }
+};
+
+const resolveAttachmentAuthScope = () => {
+    const user = readState(useAuthStore, 'user');
+    const tenant = readState(useTenantStore, 'tenant');
+    return {
+        tenantId: normalizeScopePart(tenant?.id ?? tenant?.tenant_id ?? user?.tenant_id),
+        actorId: normalizeScopePart(user?.id),
+    };
+};
+
+const assertAttachmentScope = (expected) => {
+    const current = resolveAttachmentAuthScope();
+    if (current.tenantId !== expected.tenantId || current.actorId !== expected.actorId) {
+        throw new Error('Attachment upload cancelled: active actor or tenant changed');
+    }
+};
+
+const createAttachmentIdempotencyKey = () => globalThis.crypto.randomUUID();
+
+const readFileBytes = async (file, preferFileReader) => {
+    if (!(file.size <= MAX_FINGERPRINT_BYTES)) return null;
+    const readArrayBuffer = async () => {
+        if (typeof file.arrayBuffer !== 'function') return null;
+        try {
+            const buffer = await file.arrayBuffer();
+            return buffer ? new Uint8Array(buffer) : null;
+        } catch {
+            return null;
+        }
+    };
+    const readWithFileReader = () => new Promise((resolve) => {
+        if (typeof FileReader === 'undefined') return resolve(null);
+        try {
+            const reader = new FileReader();
+            reader.onload = () => {
+                try {
+                    resolve(reader.result ? new Uint8Array(reader.result) : null);
+                } catch {
+                    resolve(null);
+                }
+            };
+            reader.onerror = reader.onabort = () => resolve(null);
+            reader.readAsArrayBuffer(file);
+        } catch {
+            resolve(null);
+        }
     });
+    const readers = preferFileReader ? [readWithFileReader, readArrayBuffer] : [readArrayBuffer, readWithFileReader];
+    for (const read of readers) {
+        const bytes = await read();
+        if (bytes) return bytes;
+    }
+    return null;
+};
+
+const digestFileBytes = async (bytes) => {
+    const subtle = globalThis.crypto?.subtle;
+    if (typeof subtle?.digest !== 'function') return null;
+    try {
+        const digest = await subtle.digest('SHA-256', bytes);
+        return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+    } catch {
+        return null;
+    }
+};
+
+const bytesEqual = (a, b) => a.length === b.length && a.every((byte, index) => byte === b[index]);
+
+const createRecordSlot = (key, bytes = null) => {
+    const find = () => pendingAttachmentRecords.find((record) => (
+        record.key === key && (bytes === null ? record.bytes === null : bytesEqual(record.bytes, bytes))
+    ));
+    return {
+        get: () => find()?.entry,
+        set: (entry) => {
+            const existing = find();
+            if (existing) {
+                existing.entry = entry;
+                return;
+            }
+            const incomingBytes = bytes?.length ?? 0;
+            let totalBytes = pendingAttachmentRecords.reduce((sum, record) => sum + (record.bytes?.length ?? 0), 0);
+            while (
+                pendingAttachmentRecords.length >= MAX_PENDING_ATTACHMENT_RECORDS
+                || totalBytes + incomingBytes > MAX_PENDING_BYTE_BYTES
+            ) {
+                const index = pendingAttachmentRecords.findIndex((record) => !record.entry?.inFlight);
+                if (index === -1) return;
+                totalBytes -= pendingAttachmentRecords[index].bytes?.length ?? 0;
+                pendingAttachmentRecords.splice(index, 1);
+            }
+            pendingAttachmentRecords.push({ key, bytes, entry });
+        },
+        clear: (entry) => {
+            const index = pendingAttachmentRecords.findIndex((record) => (
+                record.key === key && record.entry === entry
+            ));
+            if (index !== -1) pendingAttachmentRecords.splice(index, 1);
+        },
+    };
+};
+
+const createWeakSlot = (file, scopeKey) => ({
+    get: () => fallbackAttachmentUploads.get(file)?.get(scopeKey),
+    set: (entry) => {
+        const scopeMap = fallbackAttachmentUploads.get(file) ?? new Map();
+        fallbackAttachmentUploads.set(file, scopeMap);
+        scopeMap.set(scopeKey, entry);
+    },
+    clear: (entry) => {
+        const scopeMap = fallbackAttachmentUploads.get(file);
+        if (scopeMap?.get(scopeKey) !== entry) return;
+        scopeMap.delete(scopeKey);
+        if (scopeMap.size === 0) fallbackAttachmentUploads.delete(file);
+    },
+});
+
+const isDefinitiveAttachmentError = (error, wasAmbiguous) => {
+    if (error?.isOfflineWriteBlock === true) return !wasAmbiguous;
+    const status = error?.response?.status;
+    if (typeof status !== 'number' || status < 400 || status >= 500) return false;
+    if (status === 408 || status === 429) return false;
+    return !((status === 401 || status === 403) && wasAmbiguous);
+};
+
+const resolveAttachmentSlot = async (patientId, file, scope) => {
+    const { tenantId, actorId } = scope;
+    const patientPart = normalizeScopePart(patientId);
+    const filenamePart = typeof file?.name === 'string' ? file.name : '';
+    if (typeof Blob !== 'undefined' && file instanceof Blob) {
+        const hasSubtle = typeof globalThis.crypto?.subtle?.digest === 'function';
+        const bytes = await readFileBytes(file, !hasSubtle);
+        if (bytes !== null) {
+            const digest = await digestFileBytes(bytes);
+            const scopeParts = [tenantId, actorId, patientPart, filenamePart, bytes.length];
+            if (digest !== null) {
+                return createRecordSlot(JSON.stringify([...scopeParts, digest]));
+            }
+            return createRecordSlot(JSON.stringify(scopeParts), bytes);
+        }
+    }
+    if (file && typeof file === 'object') {
+        return createWeakSlot(file, JSON.stringify([tenantId, actorId, patientPart, filenamePart]));
+    }
+    return null;
+};
+
+export const uploadAttachment = (patientId, file) => {
+    const scope = resolveAttachmentAuthScope();
+    const fileScopeKey = `${scope.tenantId}\0${scope.actorId}\0${normalizeScopePart(patientId)}`;
+    if (file && typeof file === 'object') {
+        const existing = inFlightByFile.get(file)?.get(fileScopeKey);
+        if (existing) return existing;
+    }
+
+    const run = (async () => {
+        const slot = await resolveAttachmentSlot(patientId, file, scope);
+        assertAttachmentScope(scope);
+        let entry = slot?.get();
+        if (entry?.inFlight) return entry.inFlight;
+        if (!entry) {
+            entry = { key: createAttachmentIdempotencyKey(), ambiguous: false, inFlight: null };
+            slot?.set(entry);
+        }
+
+        const formData = new FormData();
+        formData.append('file', file);
+        const wasAmbiguous = entry.ambiguous;
+        let rawRequest;
+        try {
+            rawRequest = Promise.resolve(api.post('/api/v1/upload', formData, {
+                params: { patient_id: patientId },
+                headers: { 'Content-Type': 'multipart/form-data', 'Idempotency-Key': entry.key },
+            }));
+        } catch (syncError) {
+            rawRequest = Promise.reject(syncError);
+        }
+
+        const trackedRequest = rawRequest.then(
+            (response) => {
+                entry.inFlight = null;
+                slot?.clear(entry);
+                return response;
+            },
+            (error) => {
+                entry.inFlight = null;
+                if (isDefinitiveAttachmentError(error, wasAmbiguous)) slot?.clear(entry);
+                else entry.ambiguous = true;
+                throw error;
+            },
+        );
+        entry.inFlight = trackedRequest;
+        return trackedRequest;
+    })();
+
+    if (file && typeof file === 'object') {
+        const scopeMap = inFlightByFile.get(file) ?? new Map();
+        inFlightByFile.set(file, scopeMap);
+        scopeMap.set(fileScopeKey, run);
+        const cleanup = () => {
+            if (scopeMap.get(fileScopeKey) !== run) return;
+            scopeMap.delete(fileScopeKey);
+            if (scopeMap.size === 0) inFlightByFile.delete(file);
+        };
+        run.then(cleanup, cleanup);
+    }
+    return run;
 };
 export const deleteAttachment = (id) => api.delete(`/api/v1/attachments/${id}`);
 export const getDriveImageStatus = (filePath) => {
     if (!/^\/api\/v1\/upload\/drive\/[a-f0-9-]+\/content$/i.test(filePath)) throw new Error('Invalid attachment path');
     return api.get(filePath.replace(/\/content$/, '/status'));
 };
-
 export const getPatientClinicalPlans = (patientId) => api.get(`/api/v1/patients/${patientId}/clinical-plans`);
 export const createPatientClinicalPlan = (patientId, data) => api.post(`/api/v1/patients/${patientId}/clinical-plans`, data);
 export const getPatientClinicalPlanCandidates = (patientId, planId) =>

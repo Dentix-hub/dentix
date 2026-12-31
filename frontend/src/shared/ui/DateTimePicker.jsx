@@ -37,7 +37,8 @@ export default function DateTimePicker({
     required,
     mode = 'datetime',
     placeholder,
-    compact = false
+    compact = false,
+    disabled = false,
 }) {
     const { t, i18n } = useTranslation();
     const isArabic = (i18n.resolvedLanguage || i18n.language)?.startsWith('ar');
@@ -188,8 +189,11 @@ export default function DateTimePicker({
 
             <button
                 type="button"
-                onClick={() => setIsOpen(true)}
-                className={`flex min-h-11 w-full min-w-0 items-center justify-between gap-2 rounded-2xl border-2 bg-surface text-sm font-bold text-text-primary shadow-sm outline-none transition-all hover:border-primary/40 hover:bg-slate-50 focus:ring-4 focus:ring-primary/10 dark:hover:bg-slate-800 ${compact ? 'px-3 py-1.5' : 'px-3 py-2.5 sm:px-4 sm:py-3'} ${error ? 'border-red-300' : 'border-border'}`}
+                disabled={disabled}
+                onClick={() => {
+                    if (!disabled) setIsOpen(true);
+                }}
+                className={`flex min-h-11 w-full min-w-0 items-center justify-between gap-2 rounded-2xl border-2 bg-surface text-sm font-bold text-text-primary shadow-sm outline-none transition-all hover:border-primary/40 hover:bg-slate-50 focus:ring-4 focus:ring-primary/10 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-slate-800 ${compact ? 'px-3 py-1.5' : 'px-3 py-2.5 sm:px-4 sm:py-3'} ${error ? 'border-red-300' : 'border-border'}`}
                 aria-haspopup="dialog"
                 aria-expanded={isOpen}
                 data-date-time-picker-trigger

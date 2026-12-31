@@ -13,6 +13,7 @@ from backend.core.security import get_encryption_manager
 from backend.core.tenancy import clear_tenant_context, set_current_tenant_id
 from backend.database import AsyncSessionLocal, RlsContext
 from backend.main import app
+from backend.ci_tests.drive_document_cases import DriveDocumentCases
 from backend.services.drive_image_operations import stage_image_upload, run_image_upload, queue_image_delete, run_image_deletion
 
 
@@ -209,3 +210,7 @@ async def test_image_upload_http_is_idempotent_and_does_not_expose_drive_ids(mon
         assert first.json()['storage_status'] == 'pending'
         assert 'drive_original_id' not in first.json() and 'drive_thumbnail_id' not in first.json()
         assert first.json()['file_path'].startswith('/api/v1/upload/drive/')
+
+
+class TestDriveDocuments(DriveDocumentCases):
+    """BUG-02 Drive document cases collected via registered CI suite."""

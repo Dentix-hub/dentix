@@ -234,6 +234,29 @@ describe('R-005 UI Payment Void Flows', () => {
             { id: 701, receipt_number: 7, date: '2026-10-02', amount: 400, is_voided: false, notes: 'Active pay' },
             { id: 702, receipt_number: 8, date: '2026-10-03', amount: 250, is_voided: true, void_reason: 'Typo', notes: 'Voided pay' },
         ];
+        rootApi.getPatientAccountAdjustments.mockResolvedValue({
+            data: {
+                data: {
+                    summary: {
+                        patient_id: 101,
+                        gross_treatments: 1000,
+                        treatment_discounts: 0,
+                        general_discounts: 0,
+                        total_discounts: 0,
+                        net_invoiced: 1000,
+                        gross_paid: 400,
+                        refunds: 0,
+                        transfers_out: 0,
+                        transfers_in: 0,
+                        net_paid: 400,
+                        account_balance: 600,
+                        outstanding_balance: 600,
+                        credit_balance: 0,
+                    },
+                    adjustments: [],
+                },
+            },
+        });
 
         render(
             <QueryClientProvider client={createQc()}>
@@ -249,8 +272,10 @@ describe('R-005 UI Payment Void Flows', () => {
         );
 
         // Summary excludes voided 250 -> Paid = 400, Remaining = 600.
-        expect(screen.getByText('400')).toBeInTheDocument();
-        expect(screen.getByText('600')).toBeInTheDocument();
+        await waitFor(() => {
+            expect(screen.getByText('400')).toBeInTheDocument();
+            expect(screen.getByText('600')).toBeInTheDocument();
+        });
 
         fireEvent.click(screen.getByRole('tab', { name: /payments/i }));
         expect(screen.getByText('#7')).toBeInTheDocument();

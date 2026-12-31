@@ -641,3 +641,72 @@ def test_r012_role_masking_including_warm_and_cold_cache(pg15_env):
             await c_admin_after.aclose()
 
     _run_async(_run())
+
+
+def test_bug01_patient_position_summary_endpoint_rbac_and_tenant_isolation(pg15_env):
+    sys_url = pg15_env["system_url"]
+    tid_a = _seed_tenant(sys_url, "bug01_a")
+    tid_b = _seed_tenant(sys_url, "bug01_b")
+
+    admin_a = _seed_user(sys_url, tenant_id=tid_a, role="admin", tag="b01a", can_view_other_doctors_history=True)
+    rec_finance = _seed_user(sys_url, tenant_id=tid_a, role="receptionist", tag="b01f")
+    rec_no_finance = _seed_user(sys_url, tenant_id=tid_a, role="receptionist", tag="b01n")
+    admin_b = _seed_user(sys_url, tenant_id=tid_b, role="admin", tag="b01b", can_view_other_doctors_history=True)
+
+    _sys_exec(
+        sys_url,
+        "UPDATE users SET permissions = %s WHERE tenant_id = %s AND id = %s",
+        (
+            '{"version": 2, "modules": {"finance": "write", "clinical": "none", "patients": "read"}}',
+            tid_a,
+            rec_finance["id"],
+        ),
+    )
+    _sys_exec(
+        sys_url,
+        "UPDATE users SET permissions = %s WHERE tenant_id = %s AND id = %s",
+        (
+            '{"version": 2, "modules": {"finance": "none", "clinical": "read", "patients": "read"}}',
+            tid_a,
+            rec_no_finance["id"],
+        ),
+    )
+
+    p1 = _seed_patient(sys_url, tenant_id=tid_a, name="BUG01 A-P1", file_num=1)
+    p_other = _seed_patient(sys_url, tenant_id=tid_b, name="BUG01 B-P1", file_num=1)
+    _seed_treatment(sys_url, tenant_id=tid_a, patient_id=p1, doctor_id=None, cost=Decimal("1000.00"))
+    _seed_payment(sys_url, tenant_id=tid_a, patient_id=p1, doctor_id=None, amount=Decimal("250.00"), receipt_number=1)
+    _seed_treatment(sys_url, tenant_id=tid_b, patient_id=p_other, doctor_id=None, cost=Decimal("999.00"))
+    _seed_payment(sys_url, tenant_id=tid_b, patient_id=p_other, doctor_id=None, amount=Decimal("1.00"), receipt_number=1)
+
+    async def _run():
+        for user in (admin_a, rec_finance):
+            client = await _login_client(user["username"])
+            try:
+                res = await client.get(f"/api/v1/patient-adjustments/patient/{p1}")
+                assert res.status_code == 200, f"{user['username']}: {res.status_code} {res.text}"
+                summary = res.json()["data"]["summary"]
+                assert Decimal(str(summary["net_invoiced"])) == Decimal("1000.00"), user["username"]
+                assert Decimal(str(summary["net_paid"])) == Decimal("250.00"), user["username"]
+                assert Decimal(str(summary["outstanding_balance"])) == Decimal("750.00"), user["username"]
+                assert Decimal(str(summary["credit_balance"])) == Decimal("0.00"), user["username"]
+                cross_patient = await client.get(f"/api/v1/patient-adjustments/patient/{p_other}")
+                assert cross_patient.status_code == 404, f"{user['username']}: {cross_patient.status_code} {cross_patient.text}"
+            finally:
+                await client.aclose()
+
+        no_finance = await _login_client(rec_no_finance["username"])
+        try:
+            denied = await no_finance.get(f"/api/v1/patient-adjustments/patient/{p1}")
+            assert denied.status_code == 403, f"{denied.status_code} {denied.text}"
+        finally:
+            await no_finance.aclose()
+
+        cross_tenant = await _login_client(admin_b["username"])
+        try:
+            res = await cross_tenant.get(f"/api/v1/patient-adjustments/patient/{p1}")
+            assert res.status_code == 404, f"{res.status_code} {res.text}"
+        finally:
+            await cross_tenant.aclose()
+
+    _run_async(_run())

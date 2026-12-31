@@ -3,9 +3,14 @@ import { useSearchParams } from 'react-router-dom';
 import { getPatientsReport, getFinanceSummary } from '@/api/financials';
 import { createPayment } from '@/api/billing';
 import { normalizeSearchDigits } from '@/api/patients';
-import { queryKeys } from '@/lib/queryClient';
 import { financeKeys } from '../../queryKeys';
 import { getPresetDates } from '../../utils/datePresets';
+import {
+    attachPostCommitRefreshStatus,
+    extractPaymentReceipt,
+    refreshAfterConfirmedPayment,
+    upsertConfirmedPaymentInCache,
+} from '../../utils/paymentPostCommitRefresh';
 
 const PG_INT32_MAX = 2147483647;
 
@@ -177,15 +182,16 @@ export function usePatientAccounts(pageSize = 20) {
     const createMutation = useMutation({
         networkMode: 'always',
         mutationFn: (data) => createPayment(data),
-        onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: financeKeys.receivablesRoot() });
-            queryClient.invalidateQueries({ queryKey: financeKeys.summaryRoot() });
-            queryClient.invalidateQueries({ queryKey: financeKeys.paymentsRoot() });
-            queryClient.invalidateQueries({ queryKey: financeKeys.activityRoot() });
-            queryClient.invalidateQueries({ queryKey: queryKeys.dashboardStats });
-            queryClient.invalidateQueries({
-                predicate: (query) => Array.isArray(query.queryKey) && query.queryKey[0] === 'patient',
+        onSuccess: async (response, variables) => {
+            const receipt = extractPaymentReceipt(response);
+            const targetPatientId = variables?.patient_id ?? receipt?.patient_id ?? null;
+            upsertConfirmedPaymentInCache(queryClient, targetPatientId, receipt);
+            const refreshStatus = await refreshAfterConfirmedPayment(queryClient, {
+                patientId: targetPatientId,
+                includeAllPatientQueries: true,
+                receipt,
             });
+            attachPostCommitRefreshStatus(response, refreshStatus);
         },
     });
 

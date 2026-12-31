@@ -1,7 +1,7 @@
 import AllocateCreditModal from '../modals/AllocateCreditModal';
 import { resolveExpectedClinicFileNumber } from '@/utils/patientIdentity';
 import { useState } from 'react';
-import { ArrowLeftRight, Ban, MoreVertical, Percent, Printer, RotateCcw, Trash2 } from 'lucide-react';
+import { AlertTriangle, ArrowLeftRight, Ban, Loader2, Lock, MoreVertical, Percent, Printer, RotateCcw, Trash2 } from 'lucide-react';
 import { formatTreatmentTeeth } from '@/utils/toothUtils';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -12,6 +12,8 @@ import {
 } from '@/hooks/usePatientDetails';
 import { getPatientClinicalCharges, invoiceClinicalCharge, voidClinicalCharge } from '@/api/clinicalCharges';
 import { useFinancePermissions } from '@/features/finance/useFinancePermissions';
+import { createPermissionState } from '@/auth/usePermissions';
+import { parseAuthoritativeAccountSummary } from '@/features/patients/hooks/usePatientAccountSummary';
 import { formatMoney } from '@/features/finance/utils/currencyFormatter';
 import { getPaymentMethodLabel } from '@/features/finance/utils/paymentMethods';
 import { Button, DentixMenu, DentixMenuItem, EmptyState, Input, Modal, TabGroup, toast } from '@/shared/ui';
@@ -21,8 +23,6 @@ import { DEFAULT_TENANT_TIMEZONE, formatClinicDate } from '@/utils/dateTime';
 import { useTenantStore } from '@/store/tenant.store';
 import PatientAccountAdjustmentModal from '../modals/PatientAccountAdjustmentModal';
 import PatientInstallmentsSection from '@/features/installments/PatientInstallmentsSection';
-
-const roundMoney = (val) => Math.round((Number(val || 0) + Number.EPSILON) * 100) / 100;
 
 const CURRENCY_LABEL = 'EGP';
 
@@ -46,6 +46,7 @@ const PatientBilling = ({
     patient = undefined,
     history = [],
     payments = [],
+    canViewClinical = undefined,
     onAddPayment,
     onVoidPayment,
     onDeletePayment,
@@ -54,10 +55,18 @@ const PatientBilling = ({
 }) => {
     const { t } = useTranslation();
     const queryClient = useQueryClient();
-    const { canAdjustPatientAccount, canVoidPayment } = useFinancePermissions();
+    const { user: authUser, canAdjustPatientAccount, canVoidPayment } = useFinancePermissions();
     const canVoid = canVoidPayment !== undefined ? canVoidPayment : true;
+    const hasClinicalRead = typeof canViewClinical === 'boolean'
+        ? canViewClinical
+        : (authUser
+            ? (() => {
+                const perms = createPermissionState(authUser);
+                return perms.canViewModule('clinical') && perms.hasPermission('clinical:read');
+            })()
+            : true);
     const tenantTimezone = useTenantStore((state) => state.tenant?.timezone) || DEFAULT_TENANT_TIMEZONE;
-    const [billingTab, setBillingTab] = useState('invoices');
+    const [billingTab, setBillingTab] = useState(() => (hasClinicalRead ? 'invoices' : 'payments'));
     const [actionLoadingId, setActionLoadingId] = useState(null);
     const [adjustmentModalMode, setAdjustmentModalMode] = useState(null);
     const [voidTarget, setVoidTarget] = useState(null);
@@ -72,8 +81,16 @@ const PatientBilling = ({
     const { data: queriedFeatures = [] } = useTenantFeatures();
     const effectiveFeatures = propTenantFeatures || queriedFeatures || [];
     const isFinanceReadEnabled = Array.isArray(effectiveFeatures) && effectiveFeatures.includes('clinical_vnext_finance_read');
+    const canViewPendingClinicalCharges = hasClinicalRead && isFinanceReadEnabled;
 
-    const { data: adjustmentsData } = usePatientAccountAdjustments(effectivePatientId, {
+    const {
+        data: adjustmentsData,
+        isLoading: isSummaryLoading,
+        isFetching: isSummaryFetching,
+        isError: isSummaryError,
+        error: summaryError,
+        refetch: refetchSummary,
+    } = usePatientAccountAdjustments(effectivePatientId, {
         enabled: Boolean(effectivePatientId),
     });
     const voidAdjustmentMutation = useVoidPatientAccountAdjustment();
@@ -81,7 +98,7 @@ const PatientBilling = ({
     const { data: chargesResponse, isLoading: isLoadingCharges } = useQuery({
         queryKey: ['patient-clinical-charges', effectivePatientId],
         queryFn: () => getPatientClinicalCharges(effectivePatientId),
-        enabled: Boolean(isFinanceReadEnabled && effectivePatientId),
+        enabled: Boolean(canViewPendingClinicalCharges && effectivePatientId),
     });
 
     const charges = chargesResponse?.data?.data?.charges || chargesResponse?.data?.charges || [];
@@ -108,6 +125,7 @@ const PatientBilling = ({
         onSuccess: () => {
             toast.success(t('patientDetails.billing.pending_charges.voided_success', 'Charge voided'));
             queryClient.invalidateQueries({ queryKey: ['patient-clinical-charges', effectivePatientId] });
+            invalidatePatientClinicalQueries(queryClient, effectivePatientId);
         },
         onError: (err) => {
             toast.error(err?.response?.data?.detail || t('patientDetails.billing.pending_charges.error_action', 'Failed to update charge'));
@@ -125,39 +143,26 @@ const PatientBilling = ({
         voidMutation.mutate({ chargeId: charge.id, versionId: charge.version_id });
     };
 
-    const propTreatments = history.reduce((acc, curr) => acc + (Number(curr.cost || 0) - Number(curr.discount || 0)), 0);
-    const propPayments = payments.reduce((acc, curr) => acc + (curr.is_voided ? 0 : Number(curr.amount || 0)), 0);
-    const adjustmentsSummary = adjustmentsData?.summary;
     const adjustmentsList = Array.isArray(adjustmentsData?.adjustments) ? adjustmentsData.adjustments : [];
+    const parsedSummary = isSummaryError ? null : parseAuthoritativeAccountSummary(adjustmentsData);
+    const isBalanceTrusted = Boolean(parsedSummary);
+    const isSummaryPending = Boolean(effectivePatientId) && !isSummaryError && !parsedSummary && (isSummaryLoading || isSummaryFetching);
+    const isSummaryUnavailable = Boolean(effectivePatientId) && !isBalanceTrusted && !isSummaryPending;
 
-    const generalDiscounts = Number(adjustmentsSummary?.general_discounts || 0);
-    const refundsTotal = Number(adjustmentsSummary?.refunds || 0);
-    const transfersOut = Number(adjustmentsSummary?.transfers_out || 0);
-    const transfersIn = Number(adjustmentsSummary?.transfers_in || 0);
-    const transferNet = roundMoney(transfersIn - transfersOut);
-    const cashDelta = transfersIn - transfersOut - refundsTotal;
+    const generalDiscounts = parsedSummary?.general_discounts ?? 0;
+    const refundsTotal = parsedSummary?.refunds ?? 0;
+    const transferNet = parsedSummary?.transfer_net ?? 0;
 
-    const usePropAggregation = !adjustmentsSummary || history.length > 0 || payments.length > 0;
-    const totalTreatments = usePropAggregation
-        ? roundMoney(propTreatments - generalDiscounts)
-        : roundMoney(adjustmentsSummary.net_invoiced ?? 0);
-    const totalPayments = usePropAggregation
-        ? roundMoney(propPayments + cashDelta)
-        : roundMoney(adjustmentsSummary.net_paid ?? 0);
-    const accountBalance = roundMoney(totalTreatments - totalPayments);
-    const totalRemaining = accountBalance > 0 ? accountBalance : 0;
-    const creditBalance = accountBalance < 0 ? roundMoney(Math.abs(accountBalance)) : 0;
+    const totalTreatments = parsedSummary?.net_invoiced ?? null;
+    const totalPayments = parsedSummary?.net_paid ?? null;
+    const totalRemaining = parsedSummary?.outstanding_balance ?? null;
+    const creditBalance = parsedSummary?.credit_balance ?? 0;
 
-    const modalSummary = adjustmentsSummary
-        ? {
-              ...adjustmentsSummary,
-              net_invoiced: totalTreatments,
-              net_paid: totalPayments,
-          }
-        : {
-              net_invoiced: totalTreatments,
-              net_paid: totalPayments,
-          };
+    const modalSummary = isBalanceTrusted ? parsedSummary : null;
+    const openAdjustmentModal = (mode) => {
+        if (!isBalanceTrusted) return;
+        setAdjustmentModalMode(mode);
+    };
 
     const handleConfirmVoidPayment = async () => {
         if (!voidPaymentTarget || !onVoidPayment) return;
@@ -233,7 +238,14 @@ const PatientBilling = ({
                 />
                 <div className="flex min-w-0 flex-wrap items-center gap-2">
                     {onAddPayment && (
-                        <Button type="button" variant="primary" size="sm" onClick={onAddPayment} className="min-h-10">
+                        <Button
+                            type="button"
+                            variant="primary"
+                            size="sm"
+                            disabled={!isBalanceTrusted}
+                            onClick={onAddPayment}
+                            className="min-h-10"
+                        >
                             {t('patientDetails.billing.add_payment')}
                         </Button>
                     )}
@@ -247,6 +259,7 @@ const PatientBilling = ({
                                     type="button"
                                     variant="secondary"
                                     size="sm"
+                                    disabled={!isBalanceTrusted}
                                     data-testid="btn-account-adjustments-menu"
                                     className="min-h-10 gap-1.5"
                                 >
@@ -257,21 +270,24 @@ const PatientBilling = ({
                         >
                             <DentixMenuItem
                                 data-testid="btn-general-discount"
-                                onSelect={() => setAdjustmentModalMode('general_discount')}
+                                disabled={!isBalanceTrusted}
+                                onSelect={() => openAdjustmentModal('general_discount')}
                             >
                                 <Percent size={14} className="text-text-muted" aria-hidden="true" />
                                 <span>{t('patientDetails.billing.adjustments.discount_btn', 'General Discount')}</span>
                             </DentixMenuItem>
                             <DentixMenuItem
                                 data-testid="btn-refund"
-                                onSelect={() => setAdjustmentModalMode('refund')}
+                                disabled={!isBalanceTrusted}
+                                onSelect={() => openAdjustmentModal('refund')}
                             >
                                 <RotateCcw size={14} className="text-text-muted" aria-hidden="true" />
                                 <span>{t('patientDetails.billing.adjustments.refund_btn', 'Refund')}</span>
                             </DentixMenuItem>
                             <DentixMenuItem
                                 data-testid="btn-credit-transfer"
-                                onSelect={() => setAdjustmentModalMode('transfer')}
+                                disabled={!isBalanceTrusted}
+                                onSelect={() => openAdjustmentModal('transfer')}
                             >
                                 <ArrowLeftRight size={14} className="text-text-muted" aria-hidden="true" />
                                 <span>{t('patientDetails.billing.adjustments.transfer_btn', 'Transfer Credit')}</span>
@@ -281,14 +297,67 @@ const PatientBilling = ({
                 </div>
             </div>
 
+            {isSummaryPending && (
+                <div
+                    data-testid="billing-summary-loading"
+                    role="status"
+                    className="flex items-center gap-2 rounded-card border border-border bg-surface-subtle px-4 py-3 text-sm text-text-secondary"
+                >
+                    <Loader2 size={16} className="animate-spin text-primary-600" aria-hidden="true" />
+                    <span>{t('patientDetails.billing.summary_loading', 'جاري تحميل ملخص الحساب...')}</span>
+                </div>
+            )}
+
+            {isSummaryUnavailable && (
+                <div
+                    data-testid="billing-summary-error"
+                    role="alert"
+                    className="flex flex-col gap-3 rounded-card border border-rose-200 bg-rose-50 px-4 py-3 text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/30 dark:text-rose-200 sm:flex-row sm:items-center sm:justify-between"
+                >
+                    <div className="flex items-start gap-2.5 min-w-0">
+                        <AlertTriangle size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
+                        <div className="min-w-0">
+                            <p className="font-semibold text-sm">
+                                {t('patientDetails.billing.summary_error_title', 'تعذّر تحميل ملخص حساب المريض')}
+                            </p>
+                            <p className="text-xs opacity-90">
+                                {summaryError
+                                    ? formatApiError(
+                                        summaryError,
+                                        t(
+                                            'patientDetails.billing.summary_error_desc',
+                                            'الأرصدة غير متاحة مؤقتاً. لا تُحسب الأرقام من البيانات الجزئية وتم تعطيل الإجراءات المعتمدة على الرصيد حتى إعادة التحميل.',
+                                        ),
+                                    )
+                                    : t(
+                                        'patientDetails.billing.summary_error_desc',
+                                        'الأرصدة غير متاحة مؤقتاً. لا تُحسب الأرقام من البيانات الجزئية وتم تعطيل الإجراءات المعتمدة على الرصيد حتى إعادة التحميل.',
+                                    )}
+                            </p>
+                        </div>
+                    </div>
+                    <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        data-testid="btn-retry-billing-summary"
+                        disabled={isSummaryFetching}
+                        onClick={() => refetchSummary()}
+                        className="shrink-0"
+                    >
+                        {t('patient_details.retry', 'Retry')}
+                    </Button>
+                </div>
+            )}
+
             {/* Summary Strip */}
             <div className="grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x rtl:md:divide-x-reverse divide-border rounded-card border border-border bg-surface">
                 <div className="p-4">
                     <p className="text-xs font-medium text-text-secondary mb-1">{t('patientDetails.billing.stats.total_treatments')}</p>
                     <p className="text-2xl font-bold text-text-primary tabular-nums">
-                        <MoneyAmount value={totalTreatments} />
+                        {isBalanceTrusted ? <MoneyAmount value={totalTreatments} /> : <span className="text-text-muted">—</span>}
                     </p>
-                    {generalDiscounts > 0 && (
+                    {isBalanceTrusted && generalDiscounts > 0 && (
                         <p className="text-xs text-amber-700 dark:text-amber-400 font-medium mt-1 tabular-nums">
                             {t('patientDetails.billing.stats.general_discount_badge', 'General discount: {{amount}}', { amount: `${formatMoney(generalDiscounts, { currency: CURRENCY_LABEL, locale: 'en-US', showSymbol: false })} ${CURRENCY_LABEL}` })}
                         </p>
@@ -296,8 +365,10 @@ const PatientBilling = ({
                 </div>
                 <div className="p-4">
                     <p className="text-xs font-medium text-text-secondary mb-1">{t('patientDetails.billing.stats.paid')}</p>
-                    <p className="text-2xl font-bold text-emerald-700 dark:text-emerald-400 tabular-nums"><MoneyAmount value={totalPayments} /></p>
-                    {(refundsTotal > 0 || transferNet !== 0) && (
+                    <p className="text-2xl font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                        {isBalanceTrusted ? <MoneyAmount value={totalPayments} /> : <span className="text-text-muted">—</span>}
+                    </p>
+                    {isBalanceTrusted && (refundsTotal > 0 || transferNet !== 0) && (
                         <div className="flex flex-wrap gap-2 mt-1 text-xs font-medium tabular-nums">
                             {refundsTotal > 0 && (
                                 <span className="text-rose-700 dark:text-rose-400">
@@ -314,10 +385,10 @@ const PatientBilling = ({
                 </div>
                 <div className="p-4">
                     <p className="text-xs font-medium text-text-secondary mb-1">{t('patientDetails.billing.stats.remaining')}</p>
-                    <p className={`text-2xl font-bold tabular-nums ${totalRemaining > 0 ? 'text-rose-700 dark:text-rose-400' : 'text-text-primary'}`}>
-                        <MoneyAmount value={totalRemaining} />
+                    <p className={`text-2xl font-bold tabular-nums ${isBalanceTrusted && totalRemaining > 0 ? 'text-rose-700 dark:text-rose-400' : 'text-text-primary'}`}>
+                        {isBalanceTrusted ? <MoneyAmount value={totalRemaining} /> : <span className="text-text-muted">—</span>}
                     </p>
-                    {creditBalance > 0 && (
+                    {isBalanceTrusted && creditBalance > 0 && (
                         <span
                             data-testid="credit-balance-badge"
                             className="inline-block mt-1 px-2 py-0.5 text-xs font-semibold rounded-control bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 tabular-nums"
@@ -328,8 +399,8 @@ const PatientBilling = ({
                 </div>
             </div>
 
-            {/* Pending Clinical Charges Card (gated by clinical_vnext_finance_read) */}
-            {isFinanceReadEnabled && (
+            {/* Pending Clinical Charges Card (gated by clinical_vnext_finance_read and clinical:read) */}
+            {canViewPendingClinicalCharges && (
                 <div data-testid="pending-clinical-charges-card" className="bg-surface rounded-card border border-border overflow-hidden">
                     <div className="p-4 border-b border-border bg-surface-subtle/60 flex justify-between items-center">
                         <h3 className="font-semibold text-text-primary">
@@ -424,33 +495,57 @@ const PatientBilling = ({
                 <div className="bg-surface rounded-card border border-border overflow-hidden">
                     <div className="p-4 border-b border-border bg-surface-subtle/60 flex justify-between items-center">
                         <h3 className="font-semibold text-text-primary">{t('patientDetails.billing.invoices_title')}</h3>
-                        <span className="text-xs bg-surface border border-border text-text-secondary px-2 py-0.5 rounded-control tabular-nums">{t('patientDetails.billing.procedure_count', { count: history.length })}</span>
+                        {hasClinicalRead && (
+                            <span className="text-xs bg-surface border border-border text-text-secondary px-2 py-0.5 rounded-control tabular-nums">{t('patientDetails.billing.procedure_count', { count: history.length })}</span>
+                        )}
                     </div>
-                    <div className="overflow-x-auto">
-                        <table className="w-full text-start">
-                            <thead className="bg-surface-subtle text-text-secondary text-xs font-semibold">
-                                <tr>
-                                    <th className="p-3.5 whitespace-nowrap text-start">{t('patientDetails.billing.table.date')}</th>
-                                    <th className="p-3.5 whitespace-nowrap text-start">{t('patientDetails.billing.table.treatment')}</th>
-                                    <th className="p-3.5 whitespace-nowrap text-start">{t('patientDetails.billing.table.cost')}</th>
-                                    <th className="p-3.5 whitespace-nowrap text-start">{t('patientDetails.billing.table.discount')}</th>
-                                    <th className="p-3.5 whitespace-nowrap text-start">{t('patientDetails.billing.table.net')}</th>
-                                </tr>
-                            </thead>
-                            <tbody className="divide-y divide-border">
-                                {history.map(item => (
-                                    <tr key={item.id} className="hover:bg-surface-hover/50 transition-colors">
-                                        <td className="p-3.5 whitespace-nowrap text-sm text-text-secondary tabular-nums">{formatClinicDate(item.date, { timeZone: tenantTimezone })}</td>
-                                        <td className="p-3.5 font-semibold text-text-primary">{item.procedure} {formatTreatmentTeeth(item, { empty: '' }) && <span className="text-xs font-normal text-text-muted tabular-nums">({formatTreatmentTeeth(item, { empty: '' })})</span>}</td>
-                                        <td className="p-3.5 font-semibold text-text-primary tabular-nums"><MoneyAmount value={item.cost} /></td>
-                                        <td className="p-3.5 text-rose-600 dark:text-rose-400 tabular-nums">{item.discount > 0 ? <MoneyAmount value={item.discount} /> : '-'}</td>
-                                        <td className="p-3.5 font-semibold text-text-primary tabular-nums"><MoneyAmount value={item.cost - (item.discount || 0)} /></td>
-                                    </tr>
-                                ))}
-                            </tbody>
-                        </table>
-                    </div>
-                    {history.length === 0 && <div className="p-8 text-center text-text-secondary">{t('patientDetails.billing.empty_treatments')}</div>}
+                    {!hasClinicalRead ? (
+                        <div
+                            data-testid="billing-treatments-restricted"
+                            className="p-8 text-center space-y-2"
+                        >
+                            <div className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-surface-subtle text-text-muted">
+                                <Lock size={18} aria-hidden="true" />
+                            </div>
+                            <p className="font-semibold text-text-primary">
+                                {t('patientDetails.billing.treatments_restricted_title', 'التفاصيل السريرية للعلاجات محجوبة')}
+                            </p>
+                            <p className="text-sm text-text-secondary max-w-md mx-auto">
+                                {t(
+                                    'patientDetails.billing.treatments_restricted_desc',
+                                    'ليس لديك صلاحية الاطلاع على سجل العلاجات الطبية. الإجماليات والأرصدة المعروضة في الملخص أعلاه محسوبة من الخادم.',
+                                )}
+                            </p>
+                        </div>
+                    ) : (
+                        <>
+                            <div className="overflow-x-auto">
+                                <table className="w-full text-start">
+                                    <thead className="bg-surface-subtle text-text-secondary text-xs font-semibold">
+                                        <tr>
+                                            <th className="p-3.5 whitespace-nowrap text-start">{t('patientDetails.billing.table.date')}</th>
+                                            <th className="p-3.5 whitespace-nowrap text-start">{t('patientDetails.billing.table.treatment')}</th>
+                                            <th className="p-3.5 whitespace-nowrap text-start">{t('patientDetails.billing.table.cost')}</th>
+                                            <th className="p-3.5 whitespace-nowrap text-start">{t('patientDetails.billing.table.discount')}</th>
+                                            <th className="p-3.5 whitespace-nowrap text-start">{t('patientDetails.billing.table.net')}</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-border">
+                                        {history.map(item => (
+                                            <tr key={item.id} className="hover:bg-surface-hover/50 transition-colors">
+                                                <td className="p-3.5 whitespace-nowrap text-sm text-text-secondary tabular-nums">{formatClinicDate(item.date, { timeZone: tenantTimezone })}</td>
+                                                <td className="p-3.5 font-semibold text-text-primary">{item.procedure} {formatTreatmentTeeth(item, { empty: '' }) && <span className="text-xs font-normal text-text-muted tabular-nums">({formatTreatmentTeeth(item, { empty: '' })})</span>}</td>
+                                                <td className="p-3.5 font-semibold text-text-primary tabular-nums"><MoneyAmount value={item.cost} /></td>
+                                                <td className="p-3.5 text-rose-600 dark:text-rose-400 tabular-nums">{item.discount > 0 ? <MoneyAmount value={item.discount} /> : '-'}</td>
+                                                <td className="p-3.5 font-semibold text-text-primary tabular-nums"><MoneyAmount value={item.cost - (item.discount || 0)} /></td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            </div>
+                            {history.length === 0 && <div className="p-8 text-center text-text-secondary">{t('patientDetails.billing.empty_treatments')}</div>}
+                        </>
+                    )}
                 </div>
             )}
 
@@ -566,8 +661,9 @@ const PatientBilling = ({
                                         type="button"
                                         variant="primary"
                                         size="sm"
+                                        disabled={!isBalanceTrusted}
                                         data-testid="btn-empty-adjustment"
-                                        onClick={() => setAdjustmentModalMode('general_discount')}
+                                        onClick={() => openAdjustmentModal('general_discount')}
                                     >
                                         {t('patientDetails.billing.adjustments.add_btn', 'New Adjustment')}
                                     </Button>
@@ -646,7 +742,8 @@ const PatientBilling = ({
 
             <PatientInstallmentsSection
                 patientId={effectivePatientId}
-                defaultTotal={Math.max(0, Number(totalRemaining) || 0)}
+                defaultTotal={isBalanceTrusted ? Math.max(0, Number(totalRemaining) || 0) : 0}
+                disableCreatePlan={!isBalanceTrusted}
             />
 
             <PatientAccountAdjustmentModal

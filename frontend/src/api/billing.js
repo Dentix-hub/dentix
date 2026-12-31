@@ -3,6 +3,7 @@ import { api } from './apiClient';
 import {
     beginUnresolvedOperation,
     fenceOperation,
+    listUnresolvedOperations,
     markOperationResolved,
     markOperationUncertain,
 } from '../pwa/operationRecoveryStore';
@@ -13,6 +14,59 @@ import {
 import { publishDomainInvalidation } from '../pwa/crossTabSync';
 import { normalizeRestoreEpoch, useTenantStore } from '../store/tenant.store';
 import { useAuthStore } from '../store/auth.store';
+import {
+    attachPaymentCommitScope,
+    matchesPaymentCommitScope,
+} from '../features/finance/utils/paymentPostCommitRefresh';
+
+// In-memory only (NEVER persisted to localStorage/sessionStorage — no PHI in storage).
+// Tracks exact submitted payment payload for known unresolved payment.create retries.
+const pendingPaymentPayloads = new Map();
+
+function canonicalizePaymentPayload(data) {
+    if (!data || typeof data !== 'object') return null;
+    const normalized = {};
+    for (const key of Object.keys(data).sort()) {
+        const val = data[key];
+        if (val === undefined) continue;
+        if (key === 'amount' || key === 'patient_id') {
+            const num = Number(val);
+            normalized[key] = Number.isFinite(num) ? num : String(val);
+        } else if (key === 'expected_clinic_file_number') {
+            if (val === null) {
+                normalized[key] = null;
+            } else {
+                const num = Number(val);
+                normalized[key] = Number.isFinite(num) ? num : String(val);
+            }
+        } else if (key === 'payment_method') {
+            const str = String(val ?? '').trim();
+            if (str && str !== 'cash') {
+                normalized[key] = str;
+            }
+        } else if (key === 'notes' || key === 'date') {
+            if (val !== null && String(val) !== '') {
+                normalized[key] = String(val);
+            }
+        } else {
+            normalized[key] = val;
+        }
+    }
+    return JSON.stringify(normalized);
+}
+
+function clearPendingPaymentPayload(entryKey, exactIdentity) {
+    const tracked = pendingPaymentPayloads.get(entryKey);
+    if (!tracked) return;
+    if (
+        tracked.tenantId === exactIdentity.scope.tenantId
+        && tracked.userId === exactIdentity.scope.userId
+        && tracked.restoreEpoch === exactIdentity.restoreEpoch
+        && tracked.idempotencyKey === exactIdentity.idempotencyKey
+    ) {
+        pendingPaymentPayloads.delete(entryKey);
+    }
+}
 
 export const FINANCIAL_OP_OPTIONS = Symbol('dentix.financialOpOptions');
 
@@ -145,10 +199,19 @@ export async function executeFinancialOperation({
     idempotencyKey = null,
     restoreEpoch = undefined,
     confirmNewAfterFenced = false,
+    paymentPayload = undefined,
     requestFn,
 }) {
+    const isPaymentCreate = operation === 'payment.create';
     // Offline clicks must not advance a prior attempt or initiate epoch discovery.
-    assertWriteOnline();
+    try {
+        assertWriteOnline();
+    } catch (error) {
+        if (isPaymentCreate && error && typeof error === 'object') {
+            error.financialOperation = 'payment.create';
+        }
+        throw error;
+    }
     const initiatingScope = resolveCurrentAuthScope();
 
     let resolvedRestoreEpoch;
@@ -180,6 +243,42 @@ export async function executeFinancialOperation({
         throw staleErr;
     }
 
+    const paymentPayloadCanonical = isPaymentCreate && paymentPayload !== undefined
+        ? canonicalizePaymentPayload(paymentPayload)
+        : null;
+
+    if (isPaymentCreate && paymentPayloadCanonical !== null) {
+        const normalizedTarget = targetId === null || targetId === undefined ? null : String(targetId);
+        const logicalOpId = operationId
+            ? String(operationId)
+            : `payment.create:${normalizedTarget ?? 'global'}`;
+        const existingUnresolved = listUnresolvedOperations({ scope: initiatingScope }).find((entry) => (
+            entry.operation === 'payment.create'
+            && entry.restoreEpoch === resolvedRestoreEpoch
+            && (entry.logicalOperationId === logicalOpId || entry.operationId === logicalOpId)
+        ));
+        if (existingUnresolved) {
+            const tracked = pendingPaymentPayloads.get(existingUnresolved.entryKey);
+            const matchesTrackedIdentity = (
+                tracked
+                && tracked.tenantId === existingUnresolved.tenantId
+                && tracked.userId === existingUnresolved.userId
+                && tracked.restoreEpoch === existingUnresolved.restoreEpoch
+                && tracked.idempotencyKey === existingUnresolved.idempotencyKey
+            );
+            if (matchesTrackedIdentity && tracked.payloadCanonical !== paymentPayloadCanonical) {
+                const mismatchErr = new Error(
+                    'Uncertain payment retry payload does not match the original submitted payment details.',
+                );
+                mismatchErr.code = 'payment_retry_payload_mismatch';
+                mismatchErr.isPaymentRetryPayloadMismatch = true;
+                mismatchErr.financialOperation = 'payment.create';
+                mismatchErr.unresolvedOperation = existingUnresolved;
+                throw mismatchErr;
+            }
+        }
+    }
+
     const ref = beginUnresolvedOperation({
         operationId,
         idempotencyKey,
@@ -199,6 +298,26 @@ export async function executeFinancialOperation({
         restoreEpoch: resolvedRestoreEpoch,
     };
 
+    if (isPaymentCreate && paymentPayloadCanonical !== null) {
+        const existingTracked = pendingPaymentPayloads.get(ref.entryKey);
+        const sameIdentityTracked = (
+            existingTracked
+            && existingTracked.tenantId === ref.tenantId
+            && existingTracked.userId === ref.userId
+            && existingTracked.restoreEpoch === resolvedRestoreEpoch
+            && existingTracked.idempotencyKey === ref.idempotencyKey
+        );
+        if (wasFreshAttempt || !sameIdentityTracked) {
+            pendingPaymentPayloads.set(ref.entryKey, {
+                tenantId: ref.tenantId,
+                userId: ref.userId,
+                restoreEpoch: resolvedRestoreEpoch,
+                idempotencyKey: ref.idempotencyKey,
+                payloadCanonical: paymentPayloadCanonical,
+            });
+        }
+    }
+
     const headers = {
         'X-Client-Contract-Version': '2',
         'Idempotency-Key': ref.idempotencyKey,
@@ -207,14 +326,78 @@ export async function executeFinancialOperation({
 
     try {
         const res = await requestFn(headers, ref);
-        markOperationResolved(ref.entryKey, exactIdentity);
-        if ((operation === 'payment.create' || operation === 'payment.void' || operation === 'payment.allocate') && isSameActiveScope(opScope)) {
-            publishDomainInvalidation({
-                scope: 'payment',
-                patientId: operation === 'payment.create' ? targetId : null,
-                tenantId: resolveCurrentTenantId(),
+        const resolved = markOperationResolved(ref.entryKey, exactIdentity);
+        let paymentCommitScope = null;
+        if (isPaymentCreate) {
+            if (resolved) {
+                clearPendingPaymentPayload(ref.entryKey, exactIdentity);
+            }
+            paymentCommitScope = {
+                tenantId: opScope.tenantId,
+                userId: opScope.userId,
                 restoreEpoch: resolvedRestoreEpoch,
-            });
+            };
+            attachPaymentCommitScope(res, paymentCommitScope);
+        }
+        if (isSameActiveScope(opScope)) {
+            const tenantId = resolveCurrentTenantId();
+            if (operation === 'payment.create') {
+                if (matchesPaymentCommitScope(paymentCommitScope)) {
+                    publishDomainInvalidation({
+                        scope: 'payment',
+                        patientId: targetId,
+                        tenantId,
+                        restoreEpoch: resolvedRestoreEpoch,
+                    });
+                }
+            } else if (operation === 'payment.void' || operation === 'payment.allocate') {
+                publishDomainInvalidation({
+                    scope: 'payment',
+                    patientId: null,
+                    tenantId,
+                    restoreEpoch: resolvedRestoreEpoch,
+                });
+            } else if (
+                operation === 'adjustment.discount'
+                || operation === 'adjustment.refund'
+                || operation === 'installment.plan.create'
+            ) {
+                publishDomainInvalidation({
+                    scope: 'finance',
+                    patientId: targetId ?? null,
+                    tenantId,
+                    restoreEpoch: resolvedRestoreEpoch,
+                });
+            } else if (operation === 'adjustment.transfer') {
+                const pair = String(targetId ?? '')
+                    .split(':')
+                    .map((part) => part.trim())
+                    .filter(Boolean);
+                if (pair.length > 0) {
+                    for (const pid of new Set(pair)) {
+                        publishDomainInvalidation({
+                            scope: 'finance',
+                            patientId: pid,
+                            tenantId,
+                            restoreEpoch: resolvedRestoreEpoch,
+                        });
+                    }
+                } else {
+                    publishDomainInvalidation({
+                        scope: 'finance',
+                        patientId: null,
+                        tenantId,
+                        restoreEpoch: resolvedRestoreEpoch,
+                    });
+                }
+            } else if (operation === 'installment.collect') {
+                publishDomainInvalidation({
+                    scope: 'finance',
+                    patientId: null,
+                    tenantId,
+                    restoreEpoch: resolvedRestoreEpoch,
+                });
+            }
         }
         return res;
     } catch (error) {
@@ -239,6 +422,9 @@ export async function executeFinancialOperation({
                     // Keep entry fenced without guessing epoch + 1.
                 }
             }
+            if (isPaymentCreate) {
+                clearPendingPaymentPayload(ref.entryKey, exactIdentity);
+            }
             if (error && typeof error === 'object') {
                 error.restoreEpochMismatch = true;
                 error.refreshedRestoreEpoch = refreshedEpoch;
@@ -254,6 +440,9 @@ export async function executeFinancialOperation({
                 currentRestoreEpoch: resolvedRestoreEpoch,
                 ...exactIdentity,
             });
+            if (isPaymentCreate) {
+                clearPendingPaymentPayload(ref.entryKey, exactIdentity);
+            }
             if (error && typeof error === 'object') {
                 error.payloadConflict = true;
                 error.fencedOperation = fencedRef || ref;
@@ -268,6 +457,9 @@ export async function executeFinancialOperation({
                 currentRestoreEpoch: resolvedRestoreEpoch,
                 ...exactIdentity,
             });
+            if (isPaymentCreate) {
+                clearPendingPaymentPayload(ref.entryKey, exactIdentity);
+            }
             if (error && typeof error === 'object') {
                 error.reconciliationRequired = true;
                 error.fencedOperation = fencedRef || ref;
@@ -280,17 +472,28 @@ export async function executeFinancialOperation({
         // preserve their Idempotency-Key intact to prevent duplicate persisted writes.
         if (isOfflineWriteBlockError(error) || isConfirmedTerminalValidationError(error)) {
             if (wasFreshAttempt) {
-                markOperationResolved(ref.entryKey, {
+                const resolved = markOperationResolved(ref.entryKey, {
                     ...exactIdentity,
                     onlyIfFreshAttemptId: attemptId,
                 });
+                if (resolved && isPaymentCreate) {
+                    clearPendingPaymentPayload(ref.entryKey, exactIdentity);
+                }
+            }
+            if (isPaymentCreate && isOfflineWriteBlockError(error) && error && typeof error === 'object') {
+                error.financialOperation = 'payment.create';
             }
             throw error;
         }
 
         // Network/timeout/5xx/401/403/408/429/in-progress/unknown outcome: mark uncertain
         // and keep the exact Idempotency-Key persisted for safe reload + retry.
-        markOperationUncertain(ref.entryKey, exactIdentity);
+        const uncertainRef = markOperationUncertain(ref.entryKey, exactIdentity);
+        if (isPaymentCreate && error && typeof error === 'object') {
+            error.financialOperation = 'payment.create';
+            error.outcomeUncertain = true;
+            error.unresolvedOperation = uncertainRef || ref;
+        }
         throw error;
     }
 }
@@ -304,6 +507,7 @@ export const createPayment = (data, options = {}) => {
         idempotencyKey: opOptions.idempotencyKey,
         restoreEpoch: opOptions.restoreEpoch,
         confirmNewAfterFenced: Boolean(opOptions.confirmNewAfterFenced),
+        paymentPayload: data,
         requestFn: (headers) => api.post('/api/v1/payments', data, { headers }),
     });
 };
@@ -324,7 +528,15 @@ export const getAllPayments = (params) => (params && Object.keys(params).length 
 export const getDashboardStats = () => api.get('/api/v1/stats/dashboard');
 export const getTodayPayments = () => api.get('/api/v1/payments/today/payments');
 export const getTodayDebtors = () => api.get('/api/v1/payments/today/debtors');
-export const deletePayment = (id) => api.delete(`/api/v1/payments/${id}`);
+export const deletePayment = async (id) => {
+    const res = await api.delete(`/api/v1/payments/${id}`);
+    publishDomainInvalidation({
+        scope: 'payment',
+        patientId: null,
+        tenantId: resolveCurrentTenantId(),
+    });
+    return res;
+};
 
 export const getExpenses = (params) => (params && Object.keys(params).length > 0 ? api.get('/api/v1/expenses', { params }) : api.get('/api/v1/expenses'));
 export const createExpense = (data, options = {}) => {
@@ -382,11 +594,25 @@ export const createPatientCreditTransfer = (data, options = {}) => {
         requestFn: (headers) => api.post('/api/v1/patient-adjustments/transfer', data, { headers }),
     });
 };
-export const voidPatientAccountAdjustment = (adjustmentId, reason) =>
-    api.delete(
+export const voidPatientAccountAdjustment = async (adjustmentId, reason) => {
+    const res = await api.delete(
         `/api/v1/patient-adjustments/${adjustmentId}`,
         reason ? { params: { reason } } : undefined,
     );
+    const rows = res?.data?.data ?? res?.data;
+    const patientIds = Array.isArray(rows)
+        ? [...new Set(rows.map((r) => r?.patient_id).filter((pid) => pid !== undefined && pid !== null))]
+        : [];
+    const tenantId = resolveCurrentTenantId();
+    if (patientIds.length > 0) {
+        for (const pid of patientIds) {
+            publishDomainInvalidation({ scope: 'finance', patientId: pid, tenantId });
+        }
+    } else {
+        publishDomainInvalidation({ scope: 'finance', patientId: null, tenantId });
+    }
+    return res;
+};
 
 export const getCreditOptions = (paymentId, patientId) =>
     api.get(`/api/v1/payments/${paymentId}/allocation-options`, { params: { patient_id: patientId } });

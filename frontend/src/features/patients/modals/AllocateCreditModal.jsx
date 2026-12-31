@@ -33,6 +33,17 @@ export default function AllocateCreditModal({ payment, patientId, fileNumber, hi
             toast.success(t('allocateCredit.saved'));
             onClose();
             cache.invalidateQueries({ queryKey: financeKeys.all });
+            if (patientId !== undefined && patientId !== null && patientId !== '') {
+                const strId = String(patientId);
+                const numId = Number(patientId);
+                const normalizedIds = !Number.isNaN(numId) && numId !== strId ? [strId, numId] : [strId];
+                for (const keyId of normalizedIds) {
+                    cache.invalidateQueries({ queryKey: ['patient', keyId, 'adjustments'] });
+                    cache.invalidateQueries({ queryKey: ['patient', keyId, 'payments'] });
+                    cache.invalidateQueries({ queryKey: ['patient', keyId] });
+                }
+                cache.invalidateQueries({ queryKey: ['patient-installments', strId] });
+            }
         },
     });
     return (

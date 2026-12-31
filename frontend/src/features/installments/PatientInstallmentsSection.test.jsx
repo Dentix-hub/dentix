@@ -213,4 +213,55 @@ describe('PatientInstallmentsSection', () => {
         expect(toggleBtn).toHaveAttribute('aria-expanded', 'true');
         expect(screen.getByTestId('installment-plan-22')).toBeInTheDocument();
     });
+
+    it('invalidates normalized patient adjustments and payments queries on installment collection and disables split when balance is untrusted', async () => {
+        mockGetPatientInstallments.mockResolvedValue({
+            data: {
+                enabled: true,
+                plans: [
+                    {
+                        id: 30,
+                        title: 'Plan 30',
+                        status: 'active',
+                        total_amount: '1000.00',
+                        paid_amount: '0.00',
+                        remaining_amount: '1000.00',
+                        items: [
+                            {
+                                id: 301,
+                                sequence_no: 1,
+                                due_date: '2026-12-20',
+                                amount: '75.00',
+                                paid_amount: '0.00',
+                                remaining_amount: '75.00',
+                                status: 'pending',
+                            },
+                        ],
+                    },
+                ],
+            },
+        });
+        mockCollectInstallmentPayment.mockResolvedValue({ data: { payment_id: 99 } });
+
+        const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+        const invalidateSpy = vi.spyOn(qc, 'invalidateQueries');
+
+        render(
+            <QueryClientProvider client={qc}>
+                <PatientInstallmentsSection patientId={5} defaultTotal={1000} disableCreatePlan />
+            </QueryClientProvider>,
+        );
+
+        expect(await screen.findByTestId('btn-split-installments')).toBeDisabled();
+
+        fireEvent.click(screen.getByTestId('btn-collect-item-301'));
+        fireEvent.click(screen.getByRole('button', { name: 'تأكيد التحصيل' }));
+
+        await waitFor(() => {
+            expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['patient', '5', 'adjustments'] });
+            expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['patient', 5, 'adjustments'] });
+            expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['patient', '5', 'payments'] });
+            expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['patient', 5, 'payments'] });
+        });
+    });
 });

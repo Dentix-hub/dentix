@@ -8,6 +8,7 @@ from backend import models
 from backend.services.clinic_drive_provider import ClinicDriveProvider, DriveFailure
 from backend.services.clinic_google_connection import drive_io
 from backend.services.file_service import _get_upload_root
+from backend.services.tenant_archive_attachments import drive_attachment_requires_thumbnail
 
 
 async def attachment_availability(db, *, tenant_id, rows):
@@ -82,7 +83,10 @@ async def attachment_availability(db, *, tenant_id, rows):
                 return bool(item and props.get('dentix_storage') == row.get('storage_uuid')
                             and props.get('dentix_variant') == variant
                             and props.get('dentix_sha256') == digest and item.get('sha256Checksum') == digest)
-            if not matches(original, 'original', row.get('original_sha256')) or not matches(thumbnail, 'thumbnail', row.get('thumbnail_sha256')):
+            needs_thumbnail = drive_attachment_requires_thumbnail(row)
+            if not matches(original, 'original', row.get('original_sha256')) or (
+                needs_thumbnail and not matches(thumbnail, 'thumbnail', row.get('thumbnail_sha256'))
+            ):
                 missing += 1
                 _record_diag('google_drive', 'missing_or_checksum_mismatch')
             else:

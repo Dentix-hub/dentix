@@ -2,6 +2,7 @@
 
 import logging
 import os
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse
@@ -17,6 +18,20 @@ from backend.services.visibility_service import get_visibility_service
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/upload", tags=["Uploads"])
+
+
+def _build_content_disposition(filename: str | None, media_type: str) -> str:
+    """Build a safe ASCII + RFC 5987 Content-Disposition header for original downloads."""
+    raw = os.path.basename((filename or "").replace("\\", "/"))
+    cleaned = "".join(ch for ch in raw if ord(ch) >= 32 and ord(ch) != 127 and ch not in {'"', ";"})
+    cleaned = cleaned.strip() or "attachment"
+    ascii_fallback = "".join(ch if 32 <= ord(ch) < 127 else "_" for ch in cleaned).strip(" .")
+    if not ascii_fallback or not any(ch.isalnum() for ch in ascii_fallback):
+        ext = os.path.splitext(cleaned)[1]
+        safe_ext = "".join(ch for ch in ext if ch.isascii() and (ch.isalnum() or ch == "."))
+        ascii_fallback = f"attachment{safe_ext}"
+    disposition = "inline" if (media_type.startswith("image/") or media_type == "application/pdf") else "attachment"
+    return f'{disposition}; filename="{ascii_fallback}"; filename*=UTF-8\'\'{quote(cleaned, safe="")}'
 
 
 def _require_durable_uploads() -> bool:
@@ -105,20 +120,37 @@ async def upload_file(
 
     safe_filename, validated_content_type = validate_file(file, language=accept_language)
     tenant = (await db.execute(select(models.Tenant).where(models.Tenant.id == current_user.tenant_id))).scalar_one()
-    if validated_content_type.startswith("image/") and tenant.google_connection_status in {"connected", "needs_reconnect"}:
+    if tenant.google_connection_status in {"connected", "needs_reconnect"}:
         from backend.services.clinic_drive_provider import DriveFailure
-        from backend.services.drive_image_operations import stage_image_upload
+        from backend.services.drive_image_operations import stage_document_upload, stage_image_upload
         from backend.services.drive_image_processing import ImageValidationError
         import uuid
+        is_image = validated_content_type.startswith("image/")
         if tenant.google_connection_status != "connected":
-            raise HTTPException(status_code=400, detail="يرجى إعادة ربط Google Drive قبل رفع الصورة")
+            raise HTTPException(
+                status_code=400,
+                detail="يرجى إعادة ربط Google Drive قبل رفع الصورة" if is_image else "يرجى إعادة ربط Google Drive قبل رفع الملف",
+            )
         try:
             file.file.seek(0)
             content = file.file.read()
-            return await stage_image_upload(db, tenant=tenant, user=current_user, patient_id=patient_id,
-                filename=file.filename, mime=validated_content_type, note=note, content=content,
-                request_key=idempotency_key or str(uuid.uuid4()))
-        except (ValueError, ImageValidationError, DriveFailure) as exc:
+            stage_fn = stage_image_upload if is_image else stage_document_upload
+            return await stage_fn(
+                db,
+                tenant=tenant,
+                user=current_user,
+                patient_id=patient_id,
+                filename=file.filename,
+                mime=validated_content_type,
+                note=note,
+                content=content,
+                request_key=idempotency_key or str(uuid.uuid4()),
+            )
+        except DriveFailure as exc:
+            await db.rollback()
+            status_code = 400 if exc.category == "reconnect" else 422
+            raise HTTPException(status_code=status_code, detail=str(exc)) from exc
+        except (ValueError, ImageValidationError) as exc:
             await db.rollback()
             raise HTTPException(status_code=422, detail=str(exc)) from exc
     file_path_db = _store_attachment_content(
@@ -163,7 +195,7 @@ async def serve_drive_image(
     import os
     import re
     from fastapi.responses import Response
-    from backend.core.permissions import has_permission
+    from backend.core.permissions import resolve_user_permissions
     from backend.services.clinic_drive_provider import ClinicDriveProvider, DriveFailure
     from backend.services.clinic_google_connection import drive_io, mark_needs_reconnect
     from backend.services.drive_image_cache import image_cache
@@ -185,7 +217,7 @@ async def serve_drive_image(
         user = (await db.execute(select(models.User).where(
             models.User.id == current_user.id, models.User.tenant_id == current_user.tenant_id,
         ).execution_options(populate_existing=True))).scalar_one_or_none()
-        if not user or not user.is_active or user.is_deleted or not has_permission(user.role, Permission.PATIENT_VIEW) or not await get_visibility_service(db, user, user.tenant_id).can_view_patient(attachment.patient_id):
+        if not user or not user.is_active or user.is_deleted or Permission.PATIENT_VIEW not in resolve_user_permissions(user) or not await get_visibility_service(db, user, user.tenant_id).can_view_patient(attachment.patient_id):
             raise HTTPException(status_code=404, detail='الصورة غير متاحة حاليًا، تأكد من ربط جوجل درايف')
         tenant = (await db.execute(select(models.Tenant).where(
             models.Tenant.id == current_user.tenant_id,
@@ -202,6 +234,8 @@ async def serve_drive_image(
         raise HTTPException(status_code=404, detail='الصورة غير متاحة حاليًا، تأكد من ربط جوجل درايف')
     etag = f'"{digest}"'
     headers = {'Cache-Control': 'private, no-store', 'ETag': etag, 'Accept-Ranges': 'bytes', 'X-Content-Type-Options': 'nosniff'}
+    if variant == 'original':
+        headers['Content-Disposition'] = _build_content_disposition(attachment.filename, attachment.file_type)
     if request.headers.get('if-none-match') == etag:
         return Response(status_code=304, headers=headers)
     refresh, folder, tenant_id = tenant.google_refresh_token, tenant.google_image_folder_id, tenant.id
@@ -263,7 +297,9 @@ async def drive_image_status(storage_uuid: str, db: AsyncSession = Depends(get_a
     ))).scalar_one_or_none()
     messages = {'quota': 'مساحة Google Drive غير كافية', 'reconnect': 'يرجى إعادة ربط Google Drive',
                 'rate_limit': 'طلبات Google Drive كثيرة، يرجى المحاولة لاحقًا',
-                'transient': 'Google Drive غير متاح مؤقتًا'}
+                'transient': 'Google Drive غير متاح مؤقتًا',
+                'permission': 'تعذر الوصول إلى ملف Google Drive',
+                'cancelled': 'تم إلغاء عملية الرفع'}
     from backend.core.response import success_response
     return success_response(data={'status': attachment.storage_status,
                                   'message': messages.get(operation.error_code) if operation else None})

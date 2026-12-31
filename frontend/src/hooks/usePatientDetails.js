@@ -3,6 +3,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { queryKeys } from '@/lib/queryClient';
 import { financeKeys } from '@/features/finance/queryKeys';
 import {
+    attachPostCommitRefreshStatus,
+    extractPaymentReceipt,
+    getNormalizedPatientKeys,
+    refreshAfterConfirmedPayment,
+    upsertConfirmedPaymentInCache,
+} from '@/features/finance/utils/paymentPostCommitRefresh';
+import {
     getPatient,
     getPatientTeeth,
     getPatientClinicalWorkspace,
@@ -36,7 +43,6 @@ import {
     getClinicalAttachmentLinks,
     createClinicalAttachmentLink,
     deleteClinicalAttachmentLink,
-    getPatientAccountAdjustments,
     createPatientGeneralDiscount,
     createPatientRefund,
     createPatientCreditTransfer,
@@ -147,18 +153,10 @@ export function usePatientPayments(patientId, enabled = true) {
     });
 }
 
-function getNormalizedPatientKeys(patientId) {
-    if (patientId === undefined || patientId === null || patientId === '') return [];
-    const strId = String(patientId);
-    const numId = Number(patientId);
-    if (!Number.isNaN(numId) && numId !== strId) {
-        return [strId, numId];
-    }
-    return [patientId];
-}
-
 /**
- * Hook for creating a payment with optimistic update
+ * Hook for creating a payment without unconfirmed optimistic rows.
+ * Adopts the authoritative server receipt once after confirmation and refreshes
+ * payments, patient summary, installments, and treasury/finance queries.
  */
 export function useCreatePayment() {
     const queryClient = useQueryClient();
@@ -166,59 +164,15 @@ export function useCreatePayment() {
     return useMutation({
         networkMode: 'always',
         mutationFn: createPayment,
-        onMutate: async (newPayment) => {
-            const patientId = newPayment.patient_id;
-            const amount = Number(newPayment.amount);
-            // Never insert a non-positive optimistic payment: the backend rejects
-            // it with a 422 and the UI would briefly show an invalid row.
-            if (!Number.isFinite(amount) || amount <= 0) {
-                return { previousByKey: [], patientId };
-            }
-            const keys = getNormalizedPatientKeys(patientId);
-            const previousByKey = [];
-
-            for (const keyId of keys) {
-                await queryClient.cancelQueries({ queryKey: ['patient', keyId, 'payments'] });
-                const prev = queryClient.getQueryData(['patient', keyId, 'payments']);
-                if (prev) {
-                    previousByKey.push([keyId, prev]);
-                    queryClient.setQueryData(['patient', keyId, 'payments'], old => [
-                        ...old,
-                        {
-                            ...newPayment,
-                            amount: Number(newPayment.amount) || 0,
-                            id: 'temp-' + Date.now(),
-                            date: new Date().toISOString(),
-                            status: 'paid',
-                        },
-                    ]);
-                }
-            }
-
-            return { previousByKey, patientId };
-        },
-        onError: (err, newPayment, context) => {
-            if (context?.previousByKey) {
-                for (const [keyId, prev] of context.previousByKey) {
-                    queryClient.setQueryData(['patient', keyId, 'payments'], prev);
-                }
-            }
-        },
-        onSettled: async (data, err, variables, context) => {
-            const normalizedKeys = getNormalizedPatientKeys(context?.patientId ?? variables?.patient_id);
-            const installmentIds = new Set();
-            for (const keyId of normalizedKeys) {
-                queryClient.invalidateQueries({ queryKey: ['patient', keyId, 'payments'] });
-                queryClient.invalidateQueries({ queryKey: ['patient', keyId] });
-                installmentIds.add(String(keyId));
-            }
-            const installmentRefetches = Array.from(installmentIds).map((strId) =>
-                queryClient.invalidateQueries({ queryKey: ['patient-installments', strId] })
-            );
-            queryClient.invalidateQueries({ queryKey: ['installments-due'] });
-            queryClient.invalidateQueries({ queryKey: queryKeys.dashboardStats });
-            queryClient.invalidateQueries({ queryKey: financeKeys.all });
-            await Promise.all(installmentRefetches);
+        onSuccess: async (response, variables) => {
+            const receipt = extractPaymentReceipt(response);
+            const patientId = variables?.patient_id ?? receipt?.patient_id ?? null;
+            upsertConfirmedPaymentInCache(queryClient, patientId, receipt);
+            const refreshStatus = await refreshAfterConfirmedPayment(queryClient, {
+                patientId,
+                receipt,
+            });
+            attachPostCommitRefreshStatus(response, refreshStatus);
         },
     });
 }
@@ -327,6 +281,7 @@ export function useDeletePayment() {
             const installmentIds = new Set();
             for (const keyId of normalizedKeys) {
                 queryClient.invalidateQueries({ queryKey: ['patient', keyId, 'payments'] });
+                queryClient.invalidateQueries({ queryKey: ['patient', keyId, 'adjustments'] });
                 queryClient.invalidateQueries({ queryKey: ['patient', keyId] });
                 installmentIds.add(String(keyId));
             }
@@ -834,20 +789,7 @@ function invalidatePatientAccountQueries(queryClient, patientIds = []) {
     queryClient.invalidateQueries({ queryKey: financeKeys.all });
 }
 
-export function usePatientAccountAdjustments(
-    patientId,
-    { includeVoided = false, enabled = true } = {},
-) {
-    return useQuery({
-        queryKey: ['patient', String(patientId), 'adjustments', includeVoided],
-        queryFn: async () => {
-            const res = await getPatientAccountAdjustments(patientId, includeVoided);
-            return res?.data?.data ?? res?.data ?? null;
-        },
-        enabled: Boolean(patientId && enabled),
-        staleTime: 30 * 1000,
-    });
-}
+export { usePatientAccountSummary as usePatientAccountAdjustments } from '@/features/patients/hooks/usePatientAccountSummary';
 
 export function useCreatePatientGeneralDiscount() {
     const queryClient = useQueryClient();

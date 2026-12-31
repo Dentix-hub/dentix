@@ -106,4 +106,63 @@ describe('Cross-tab invalidation & independent device refetch (PR-20 / T-068)', 
         expect(deviceBFetch).toHaveBeenCalledTimes(2);
         unsubscribe();
     });
+
+    it('invalidates Tab 2 patient account summary and installments on cross-tab finance and installment broadcasts', async () => {
+        MockBroadcastChannel.channels.clear();
+        let serverNetPaid = 100;
+        let serverPlanPaid = 0;
+        const fetchSummary = vi.fn(async () => ({ summary: { net_invoiced: 1000, net_paid: serverNetPaid, outstanding_balance: 1000 - serverNetPaid, credit_balance: 0 } }));
+        const fetchInstallments = vi.fn(async () => ({ enabled: true, plans: [{ id: 1, paid_amount: String(serverPlanPaid) }] }));
+
+        const tab2Client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+        const observerCleanup = tab2Client.mount();
+        const cleanupSync = subscribeCrossTabSync(tab2Client, {
+            BroadcastChannelCtor: MockBroadcastChannel,
+            senderId: 'tab-2',
+            windowObj: {
+                addEventListener: vi.fn(),
+                removeEventListener: vi.fn(),
+            },
+        });
+
+        const summaryObserver = new QueryObserver(tab2Client, {
+            queryKey: ['patient', '77', 'adjustments', false],
+            queryFn: fetchSummary,
+        });
+        const installmentsObserver = new QueryObserver(tab2Client, {
+            queryKey: ['patient-installments', '77'],
+            queryFn: fetchInstallments,
+        });
+        const unsubSummary = summaryObserver.subscribe(() => {});
+        const unsubInst = installmentsObserver.subscribe(() => {});
+
+        await vi.waitFor(() => {
+            expect(tab2Client.getQueryData(['patient', '77', 'adjustments', false])?.summary?.net_paid).toBe(100);
+            expect(tab2Client.getQueryData(['patient-installments', '77'])?.plans?.[0]?.paid_amount).toBe('0');
+        });
+
+        // Tab 1 collects an installment (broadcasts finance/payment invalidation without patientId)
+        serverNetPaid = 175;
+        serverPlanPaid = 75;
+        publishDomainInvalidation(
+            { scope: 'finance', patientId: null, tenantId: 1, restoreEpoch: 0 },
+            {
+                BroadcastChannelCtor: MockBroadcastChannel,
+                senderId: 'tab-1',
+                storage: { setItem: vi.fn() },
+            },
+        );
+
+        await vi.waitFor(() => {
+            expect(tab2Client.getQueryData(['patient', '77', 'adjustments', false])?.summary?.net_paid).toBe(175);
+            expect(tab2Client.getQueryData(['patient-installments', '77'])?.plans?.[0]?.paid_amount).toBe('75');
+        });
+        expect(fetchSummary).toHaveBeenCalledTimes(2);
+        expect(fetchInstallments).toHaveBeenCalledTimes(2);
+
+        unsubSummary();
+        unsubInst();
+        cleanupSync();
+        observerCleanup?.();
+    });
 });
