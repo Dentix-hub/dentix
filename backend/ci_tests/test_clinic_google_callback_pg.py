@@ -2,6 +2,7 @@
 import uuid
 
 import pytest
+from cryptography.fernet import Fernet
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
 
@@ -67,9 +68,16 @@ async def test_oauth_callback_browser_binding_and_separate_tenant_folders(monkey
             assert by_id[identities[1][2]].google_refresh_token == 'synthetic-refresh'
 
 
+@pytest.fixture
+def diagnostic_encryption_key(monkeypatch):
+    # The backend PostgreSQL smoke job does not set ENCRYPTION_KEY.
+    monkeypatch.setenv("ENCRYPTION_KEY", Fernet.generate_key().decode("ascii"))
+
+
 @pytest.mark.asyncio
-async def test_super_admin_diagnostics_scoped_read_only_and_callback_safety(monkeypatch):
+async def test_super_admin_diagnostics_scoped_read_only_and_callback_safety(monkeypatch, diagnostic_encryption_key):
     import hashlib
+
     from backend.routers import clinic_google
     from backend.services import integration_diagnostics as diag
 
@@ -158,7 +166,7 @@ async def test_super_admin_diagnostics_scoped_read_only_and_callback_safety(monk
 
 
 @pytest.mark.asyncio
-async def test_platform_ai_probe_uses_real_gateway_with_synthetic_transport(monkeypatch, tmp_path):
+async def test_platform_ai_probe_uses_real_gateway_with_synthetic_transport(monkeypatch, tmp_path, diagnostic_encryption_key):
     import json
     from httpx import AsyncHTTPTransport, Response
     from backend.routers.admin_system import _ai_gates
