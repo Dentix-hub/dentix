@@ -30,6 +30,7 @@ jobs:
   deploy-staging:
     name: Deploy staging to Hugging Face
     runs-on: ubuntu-24.04
+    timeout-minutes: 35
     if: >-
       (github.event_name == 'workflow_dispatch' &&
        github.ref == 'refs/heads/main' &&
@@ -40,7 +41,7 @@ jobs:
        github.event.workflow_run.head_branch == 'staging')
     concurrency:
       group: dentix-staging-deployment
-      cancel-in-progress: true
+      cancel-in-progress: false
     environment: staging
 
     steps:
@@ -115,7 +116,7 @@ jobs:
           printf '{"sha":"%s","environment":"staging"}\n' "$REVISION_SHA" > frontend/build-info.json
 
       - name: Sync tested revision to Hugging Face staging
-        uses: huggingface/hub-sync@v0.3.0
+        uses: huggingface/hub-sync@fdffea8e04104d0bd4e3181c5feb3025f0433ff5 # v0.3.0
         with:
           github_repo_id: ${{ github.repository }}
           huggingface_repo_id: ${{ secrets.HF_STAGING_SPACE }}
@@ -254,6 +255,7 @@ jobs:
   production-change-gate:
     name: Classify production deployment change
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     if: >-
       (github.event_name == 'workflow_dispatch' &&
        github.ref == 'refs/heads/main' &&
@@ -305,6 +307,7 @@ jobs:
   deploy-production:
     name: Deploy production to Hugging Face
     runs-on: ubuntu-latest
+    timeout-minutes: 35
     needs: production-change-gate
     if: needs.production-change-gate.outputs.deploy == 'true'
     concurrency:
@@ -386,7 +389,7 @@ jobs:
           printf '{"sha":"%s","environment":"production"}\n' "$REVISION_SHA" > frontend/build-info.json
 
       - name: Sync tested revision to Hugging Face production
-        uses: huggingface/hub-sync@v0.3.0
+        uses: huggingface/hub-sync@fdffea8e04104d0bd4e3181c5feb3025f0433ff5 # v0.3.0
         with:
           github_repo_id: ${{ github.repository }}
           huggingface_repo_id: ${{ secrets.HF_PRODUCTION_SPACE }}
@@ -445,9 +448,10 @@ jobs:
 
           HEALTH_URL="${PRODUCTION_BACKEND_URL%/}"
           case "$HEALTH_URL" in
-            */api/v1/health) ;;
-            */api/v1) HEALTH_URL="${HEALTH_URL}/health" ;;
-            *) HEALTH_URL="${HEALTH_URL}/api/v1/health" ;;
+            */api/v1/health/ready) ;;
+            */api/v1/health) HEALTH_URL="${HEALTH_URL}/ready" ;;
+            */api/v1) HEALTH_URL="${HEALTH_URL}/health/ready" ;;
+            *) HEALTH_URL="${HEALTH_URL}/api/v1/health/ready" ;;
           esac
           curl --fail --show-error --retry 30 --retry-delay 12 --retry-all-errors "$HEALTH_URL"
 
