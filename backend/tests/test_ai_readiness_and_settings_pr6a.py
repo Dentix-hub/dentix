@@ -357,3 +357,74 @@ def test_onboarding_m1_link_targets_subscription_tab(client, db_session, admin_h
     assert response.status_code == 200
     steps = {step["key"]: step for step in response.json()["steps"]}
     assert steps["M1"]["link"] == "/settings?tab=subscription"
+
+
+def test_diagnostics_permissions_and_isolated_safe_history(
+    client, db_session, admin_headers, super_admin_headers, test_tenant, monkeypatch
+):
+    monkeypatch.delenv("DENTIX_INSTALLATION_ID", raising=False)
+    base = f"/api/v1/admin/system/diagnostics/{test_tenant.id}"
+    for path in ("", "/drive", "/ai"):
+        send = client.post if path else client.get
+        assert send(base + path, headers=admin_headers).status_code == 403
+        # CSRF middleware rejects unsafe cookie requests before the auth dependency.
+        assert send(base + path).status_code == (403 if path else 401)
+        assert send(base + path, headers={"Authorization": "Bearer expired"}).status_code == 401
+    other = models.Tenant(name="Other clinic")
+    db_session.add(other)
+    db_session.flush()
+    for tenant, error in [(test_tenant, "sensitive@example.invalid"), (other, "provider_timeout")]:
+        db_session.add(models.AILog(tenant_id=tenant.id, trace_id="private-ref", status="FAILURE",
+                                    input_text="private-input", error_type=error))
+    db_session.commit()
+    res = client.get(base, headers=super_admin_headers)
+    assert res.status_code == 200
+    assert "no-store" in res.headers["cache-control"]
+    data = res.json()["data"]
+    assert data["drive"]["installation"]["reason"] == "installation_missing"
+    assert data["drive"]["connection"]["ready"] is False
+    assert [item["reason"] for item in data["errors"]] == ["ai_unknown"]
+    assert "private" not in res.text and "sensitive" not in res.text
+    assert client.get("/api/v1/admin/system/diagnostics/2147483647", headers=super_admin_headers).status_code == 404
+    assert client.post(base + "/drive", headers=super_admin_headers).json()["data"]["ok"] is False
+
+
+def test_ai_diagnostic_gated_fixed_message_and_redaction(
+    client, super_admin_headers, test_tenant, monkeypatch, tmp_path, capsys
+):
+    from backend.ai.provider_gateway import ProviderOutcome, ProviderResult
+
+    _, path, _, digest, _ = _generate_profile(tmp_path, monkeypatch, capsys)
+    monkeypatch.setenv("ENCRYPTION_KEY", Fernet.generate_key().decode())
+    monkeypatch.setenv("EXTERNAL_AI_PHI_MODE", "deidentified")
+    monkeypatch.setenv("AI_PROVIDER_PROFILE_PATH", str(path))
+    monkeypatch.delenv("AI_PROVIDER_PROFILE_B64", raising=False)
+    monkeypatch.setenv("AI_PROVIDER_PROFILE_SHA256", digest)
+    monkeypatch.setenv("AI_GLOBAL_DISABLE", "true")
+    monkeypatch.setenv("AI_READ_ONLY", "false")
+    calls = []
+
+    async def dispatch(self, request):
+        calls.append(request)
+        if len(calls) == 1:
+            return ProviderResult(outcome=ProviderOutcome.SUCCEEDED, dispatched=True,
+                                  parsed_json={"status": "ok"}, content="SECRET RESPONSE")
+        return ProviderResult(outcome=ProviderOutcome.CONFIRMED_FAILURE, dispatched=True,
+                              error_code="provider_auth_error", error_message="SECRET ERROR")
+
+    monkeypatch.setattr(ProviderGateway, "execute_async", dispatch)
+    endpoint = f"/api/v1/admin/system/diagnostics/{test_tenant.id}/ai"
+    blocked = client.post(endpoint, headers=super_admin_headers)
+    assert blocked.json()["data"]["reason"] == "ai_globally_disabled"
+    assert calls == []
+    monkeypatch.setenv("AI_GLOBAL_DISABLE", "false")
+    result = client.post(endpoint, json={"text": "PRIVATE"}, headers=super_admin_headers)
+    assert result.json()["data"]["ok"] is True
+    assert calls[0].enforce_provider_capacity and calls[0].scope == "chat"
+    assert "PRIVATE" not in str(calls[0].messages)
+    assert len(calls[0].messages) == 1 and calls[0].max_retries == 0
+    failed = client.post(endpoint, headers=super_admin_headers)
+    assert failed.json()["data"]["reason"] == "provider_auth_error"
+    history = client.get(endpoint[:-3], headers=super_admin_headers)
+    assert history.json()["data"]["errors"][0]["reason"] == "provider_auth_error"
+    assert "SECRET" not in result.text + failed.text + history.text

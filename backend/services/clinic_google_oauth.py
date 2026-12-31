@@ -18,7 +18,19 @@ SCOPES = [DRIVE_SCOPE, 'openid', 'email']
 
 
 class GoogleConnectionError(ValueError):
-    pass
+    def __init__(self, message, *, reason=None):
+        super().__init__(message)
+        self.reason = reason
+
+
+def frontend_url():
+    url = os.getenv('FRONTEND_URL', '').rstrip('/')
+    parsed = urlparse(url)
+    if not parsed.hostname or parsed.scheme not in {'http', 'https'} or parsed.username or parsed.password or parsed.query or parsed.fragment:
+        raise GoogleConnectionError('إعدادات واجهة التطبيق غير مكتملة')
+    if os.getenv('ENVIRONMENT', '').lower() == 'production' and parsed.scheme != 'https':
+        raise GoogleConnectionError('إعدادات واجهة التطبيق غير مكتملة')
+    return url
 
 
 def digest(value):
@@ -29,21 +41,21 @@ def oauth_config():
     try:
         Fernet(os.environ['ENCRYPTION_KEY'].encode('ascii'))
     except (KeyError, ValueError, UnicodeError) as exc:
-        raise GoogleConnectionError('إعدادات ربط Google غير مكتملة') from exc
+        raise GoogleConnectionError('إعدادات ربط Google غير مكتملة', reason='encryption_key_invalid') from exc
     redirect = os.getenv('GOOGLE_REDIRECT_URI', '').strip()
     parts = urlparse(redirect)
     allow_local = os.getenv('ENVIRONMENT', '').lower() != 'production' and parts.hostname in {'localhost', '127.0.0.1'}
     if not redirect or not parts.hostname or (parts.scheme != 'https' and not (allow_local and parts.scheme == 'http')) or parts.fragment or parts.query or parts.username or parts.password or parts.path not in {f'{API_V1_STR}/settings/backup/callback', f'{API_V1_STR}/settings/drive/callback'}:
-        raise GoogleConnectionError('إعدادات ربط Google غير مكتملة')
+        raise GoogleConnectionError('إعدادات ربط Google غير مكتملة', reason='oauth_redirect')
     config = get_client_config()
     if not config['web'].get('client_id') or not config['web'].get('client_secret'):
-        raise GoogleConnectionError('إعدادات ربط Google غير مكتملة')
+        raise GoogleConnectionError('إعدادات ربط Google غير مكتملة', reason='oauth_client')
     try:
         timeout = int(os.getenv('GOOGLE_API_TIMEOUT', '60'))
     except ValueError as exc:
-        raise GoogleConnectionError('إعدادات ربط Google غير صالحة') from exc
+        raise GoogleConnectionError('إعدادات ربط Google غير صالحة', reason='oauth_timeout') from exc
     if not 1 <= timeout <= 120:
-        raise GoogleConnectionError('إعدادات ربط Google غير صالحة')
+        raise GoogleConnectionError('إعدادات ربط Google غير صالحة', reason='oauth_timeout')
     config['web']['redirect_uris'] = [redirect]
     return config, redirect, timeout
 
@@ -113,15 +125,15 @@ def exchange_and_verify(*, code, verifier, nonce_digest):
     token = flow.fetch_token(code=code, timeout=timeout)
     granted = normalize_scopes(token.get('scope'))
     if granted != set(SCOPES):
-        raise GoogleConnectionError('لم تُمنح صلاحيات Google المطلوبة فقط')
+        raise GoogleConnectionError('لم تُمنح صلاحيات Google المطلوبة فقط', reason='oauth_scope')
     credentials = flow.credentials
     if not credentials.refresh_token or not token.get('id_token'):
-        raise GoogleConnectionError('لم يتم استلام صلاحية اتصال مستمرة')
+        raise GoogleConnectionError('لم يتم استلام صلاحية اتصال مستمرة', reason='oauth_offline')
     transport = Request()
     def bounded_request(*args, **kwargs):
         kwargs['timeout'] = timeout
         return transport(*args, **kwargs)
     claims = id_token.verify_oauth2_token(token['id_token'], bounded_request, audience=config['web']['client_id'])
     if claims.get('iss') not in {'accounts.google.com', 'https://accounts.google.com'} or not claims.get('sub') or digest(str(claims.get('nonce', ''))) != nonce_digest:
-        raise GoogleConnectionError('تعذر التحقق من حساب Google')
+        raise GoogleConnectionError('تعذر التحقق من حساب Google', reason='oauth_identity')
     return {'sub': claims['sub'], 'email': claims.get('email'), 'refresh_token': credentials.refresh_token}

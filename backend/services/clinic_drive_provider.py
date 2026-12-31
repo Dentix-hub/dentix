@@ -78,10 +78,12 @@ def execute_with_retry(request_factory, *, attempts=4):
 
 class ClinicDriveProvider:
     """Always authenticates with this clinic's user refresh token."""
-    def __init__(self, refresh_token):
+    def __init__(self, refresh_token, *, timeout_cap=None):
         if not refresh_token:
             raise DriveFailure('reconnect')
         config, _, timeout = oauth_config()
+        if timeout_cap is not None:
+            timeout = min(timeout_cap, timeout)
         credentials = Credentials(None, refresh_token=refresh_token, token_uri=config['web']['token_uri'],
                                   client_id=config['web']['client_id'], client_secret=config['web']['client_secret'],
                                   scopes=[DRIVE_SCOPE])
@@ -95,8 +97,8 @@ class ClinicDriveProvider:
             raise DriveFailure('transient')
         return ids
 
-    def get_metadata(self, file_id):
-        return execute_with_retry(lambda: self.service.files().get(fileId=file_id, fields='id,name,mimeType,parents,appProperties,trashed'))
+    def get_metadata(self, file_id, *, attempts=4):
+        return execute_with_retry(lambda: self.service.files().get(fileId=file_id, fields='id,name,mimeType,parents,appProperties,trashed'), attempts=attempts)
 
     def ensure_folder(self, *, folder_id, name, parent_id, tenant_id, installation_id, account_sub, kind):
         properties = {'dentix_tenant': str(tenant_id), 'dentix_installation': installation_id,

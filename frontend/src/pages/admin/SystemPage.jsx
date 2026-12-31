@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import logger from '@/utils/logger';
 import { api } from '@/api';
 import CommercialLaunchControls from '@/features/admin/SuperAdmin/CommercialLaunchControls';
+import IntegrationDiagnostics from '@/features/admin/SuperAdmin/IntegrationDiagnostics';
 import SettingsManager from '@/features/admin/SuperAdmin/SettingsManager';
 import AuditLogViewer from '@/features/admin/SuperAdmin/AuditLogViewer';
 import SecurityPanel from '@/features/admin/SuperAdmin/SecurityPanel';
@@ -15,6 +16,7 @@ import {
     Shield,
     Zap,
     Monitor,
+    Activity,
     Clock,
     CheckCircle2,
     XCircle,
@@ -74,7 +76,7 @@ export default function SystemPage() {
 
     useEffect(() => {
         const params = new URLSearchParams(window.location.search);
-        const validTabs = ['commercial', 'settings', 'features', 'profile', 'backup', 'security', 'sessions'];
+        const validTabs = ['commercial', 'settings', 'features', 'profile', 'backup', 'diagnostics', 'security', 'sessions'];
         const requestedTab = params.get('tab');
         const status = params.get('backup_status');
         const hasValidTab = Boolean(requestedTab && validTabs.includes(requestedTab));
@@ -214,6 +216,7 @@ export default function SystemPage() {
         { id: 'features', label: t('super_admin.system.tabs.features'), icon: Zap },
         { id: 'profile', label: t('super_admin.system.tabs.profile'), icon: User },
         { id: 'backup', label: t('super_admin.system.tabs.backup'), icon: Database },
+        { id: 'diagnostics', label: t('super_admin.diagnostics.title'), icon: Activity },
         { id: 'security', label: t('super_admin.system.tabs.security'), icon: Shield },
         { id: 'sessions', label: t('super_admin.system.tabs.sessions'), icon: Monitor },
     ];
@@ -244,6 +247,7 @@ export default function SystemPage() {
                 </div>
             </div>
 
+            {activeTab === 'diagnostics' && <IntegrationDiagnostics tenants={tenants} />}
             {activeTab === 'commercial' && <CommercialLaunchControls />}
             {activeTab === 'settings' && <SettingsManager settings={settings} fetchData={fetchData} />}
             {activeTab === 'features' && <FeatureManager tenants={tenants} />}

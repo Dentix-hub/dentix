@@ -2,6 +2,10 @@
 # DENTIX Current State Card
 Updated by the executor at the end of every task PR (max 10 lines changed). New Claude/Argon chats start from this file.
 
+- 2026-12-31 · Super Admin → System Settings → Service diagnostics (`/admin/settings?tab=diagnostics`). Select an active clinic for safe Drive and AI checks, recent errors and AR/EN guidance. New Google callback failures use bounded tenant-scoped reason codes. No schema changes.
+- Manual staging check · Select a linked test clinic, verify three Drive folders, send the fixed Groq probe and switch clinics to check isolation. Confirm a clinic admin cannot use the endpoints. Live Google and Groq acceptance for clinic 2 remains open.
+- Local targeted checks · 61 backend and 14 PostgreSQL 15 tests passed with synthetic provider responses. Vitest passed 68/68 on unchanged rerun after one assistant visibility failure under parallel load. Build, lint, high-severity Bandit, design checks and Chromium at 320/390/1366/1512 passed.
+
 - 2026-12-31 · `feat/dashboard-today` puts today's schedule and status filters ahead of financial details on web and PWA. Lab and treatment follow-up details open in a drawer or phone sheet. Existing permissions, business-day logic and accounting calculations remain unchanged.
 - Local dashboard checks used synthetic data. At 390 × 844 the first visit started at 551 px and four sample visits fit before scrolling. The layout also passed overflow checks at widths 320, 768, 1024 and 1366.
 

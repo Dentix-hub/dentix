@@ -1,9 +1,9 @@
-from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Query
+from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Query, Request, Response, Path as PathParam
 from ..core.response import success_response, error_response
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import joinedload
-from typing import Annotated, List
+from typing import Annotated, List, Literal
 from datetime import datetime, timezone
 from pathlib import Path
 import base64
@@ -14,6 +14,8 @@ import os
 import re
 
 from backend import models, schemas
+from backend.core.limiter import limiter
+from backend.services.integration_diagnostics import inspect_clinic
 from backend.database import get_async_db
 from backend.core.permissions import require_super_admin
 from backend.utils.audit_logger import log_admin_action
@@ -590,7 +592,12 @@ async def get_ai_gateway_readiness(
     Inspects configuration gates only. It never returns API keys, encryption
     keys, provider account references, or profile contents.
     """
-    gates = {
+    gates = _ai_gates()
+    return success_response(data={"ready": all(gate["ready"] for gate in gates.values()), "gates": gates})
+
+
+def _ai_gates():
+    return {
         "encryption_key": _encryption_key_readiness_gate(),
         "provider_key": _provider_key_readiness_gate(),
         "phi_mode": _phi_mode_readiness_gate(),
@@ -598,9 +605,32 @@ async def get_ai_gateway_readiness(
         "provider_profile_integrity": _profile_integrity_readiness_gate(),
         "rollout": _rollout_readiness_gate(),
     }
-    return success_response(
-        data={
-            "ready": all(gate["ready"] for gate in gates.values()),
-            "gates": gates,
-        }
-    )
+
+
+async def _diagnostics_response(response, tenant_id, actor, service=None):
+    response.headers["Cache-Control"] = "private, no-store"
+    data = await inspect_clinic(tenant_id, actor, _ai_gates(), service)
+    if data is None:
+        raise HTTPException(status_code=404, detail="Active clinic not found")
+    return success_response(data=data)
+
+
+@router.get("/system/diagnostics/{tenant_id}")
+async def get_integration_diagnostics(
+    response: Response,
+    tenant_id: Annotated[int, PathParam(gt=0, le=2147483647)],
+    current_user: models.User = Depends(require_super_admin),
+):
+    return await _diagnostics_response(response, tenant_id, current_user)
+
+
+@router.post("/system/diagnostics/{tenant_id}/{service}")
+@limiter.limit("6/minute")
+async def test_integration_connection(
+    request: Request,
+    response: Response,
+    tenant_id: Annotated[int, PathParam(gt=0, le=2147483647)],
+    service: Literal["drive", "ai"],
+    current_user: models.User = Depends(require_super_admin),
+):
+    return await _diagnostics_response(response, tenant_id, current_user, service)

@@ -30,13 +30,13 @@ async def finish_google_connection(*, details, identity, provider):
     tenant_id, user_id, generation = details['tenant_id'], details['user_id'], details['generation']
     installation = os.getenv('DENTIX_INSTALLATION_ID', '').strip()
     if not installation or len(installation) > 100:
-        raise GoogleConnectionError('إعدادات بيئة النسخ الاحتياطي غير مكتملة')
+        raise GoogleConnectionError('إعدادات بيئة النسخ الاحتياطي غير مكتملة', reason='installation_missing')
     token = set_current_tenant_id(tenant_id)
     try:
         async with AsyncSessionLocal(context=RlsContext(tenant_id=tenant_id)) as db:
             tenant = await _identity(db, tenant_id, user_id)
             if tenant.google_connection_generation != generation:
-                raise GoogleConnectionError('تغير اتصال Google أثناء الربط، يرجى المحاولة مجددًا')
+                raise GoogleConnectionError('تغير اتصال Google أثناء الربط، يرجى المحاولة مجددًا', reason='drive_changed')
             changing_account = bool(tenant.google_account_sub and tenant.google_account_sub != identity['sub'])
             if changing_account:
                 image = (await db.execute(select(models.Attachment.id).where(
@@ -44,7 +44,7 @@ async def finish_google_connection(*, details, identity, provider):
                     models.Attachment.storage_provider == 'google_drive',
                 ).limit(1))).first()
                 if image:
-                    raise GoogleConnectionError('لا يمكن تغيير حساب Google لوجود صور مرتبطة بالحساب الحالي')
+                    raise GoogleConnectionError('لا يمكن تغيير حساب Google لوجود صور مرتبطة بالحساب الحالي', reason='oauth_account')
             existing = (None, None, None) if changing_account else (tenant.google_root_folder_id, tenant.google_backup_folder_id, tenant.google_image_folder_id)
             await db.commit()
         if all(existing):
@@ -54,7 +54,7 @@ async def finish_google_connection(*, details, identity, provider):
             async with AsyncSessionLocal(context=RlsContext(tenant_id=tenant_id)) as db:
                 tenant = await _identity(db, tenant_id, user_id)
                 if tenant.google_connection_generation != generation:
-                    raise GoogleConnectionError('تغير اتصال Google أثناء الربط، يرجى المحاولة مجددًا')
+                    raise GoogleConnectionError('تغير اتصال Google أثناء الربط، يرجى المحاولة مجددًا', reason='drive_changed')
                 prior = (await db.execute(select(models.GoogleOAuthAttempt).where(
                     models.GoogleOAuthAttempt.tenant_id == tenant_id,
                     models.GoogleOAuthAttempt.connection_generation == generation,
@@ -82,14 +82,14 @@ async def finish_google_connection(*, details, identity, provider):
         async with AsyncSessionLocal(context=RlsContext(tenant_id=tenant_id)) as db:
             tenant = await _identity(db, tenant_id, user_id)
             if tenant.google_connection_generation != generation:
-                raise GoogleConnectionError('تغير اتصال Google أثناء الربط، يرجى المحاولة مجددًا')
+                raise GoogleConnectionError('تغير اتصال Google أثناء الربط، يرجى المحاولة مجددًا', reason='drive_changed')
             if tenant.google_account_sub and tenant.google_account_sub != identity['sub']:
                 image = (await db.execute(select(models.Attachment.id).where(
                     models.Attachment.tenant_id == tenant_id,
                     models.Attachment.storage_provider == 'google_drive',
                 ).limit(1))).first()
                 if image:
-                    raise GoogleConnectionError('لا يمكن تغيير حساب Google لوجود صور مرتبطة بالحساب الحالي')
+                    raise GoogleConnectionError('لا يمكن تغيير حساب Google لوجود صور مرتبطة بالحساب الحالي', reason='oauth_account')
             tenant.google_refresh_token = identity['refresh_token']
             tenant.google_account_sub = identity['sub']
             tenant.google_account_email = identity.get('email')
