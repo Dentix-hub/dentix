@@ -90,7 +90,9 @@ for (const source of ['stats', 'appointments'] as const) {
     await expect(error).toBeVisible();
     if (source === 'stats') {
       await expect(income).toHaveCount(0);
-      await expect(page.getByText('Completed', { exact: true })).toBeVisible();
+      // Recharts also creates hidden measurement and tooltip copies of each label.
+      const statusAxis = page.locator('#dashboard-performance .recharts-yAxis');
+      await expect(statusAxis.getByText('Completed', { exact: true })).toBeVisible();
     } else {
       await expect(income).toContainText(nonEmptyIncome);
     }
@@ -174,3 +176,56 @@ test('does not restore denied statistics on a transient error after leaving the 
     await expect(page.getByTestId('dashboard-stats-stale-warning')).toHaveCount(0);
   }
 });
+
+for (const viewport of [{ width: 390, height: 844 }, { width: 1366, height: 768 }]) {
+  test('keeps today visible and the selected filter stable with many alerts at ' + viewport.width, async ({ page, dashboardApi }) => {
+    await page.setViewportSize(viewport);
+    dashboardApi.appointments = [
+      { ...appointments[0], status: 'Arrived' },
+      { ...appointments[0], id: 790, patient_name: 'Later visit', date_time: businessDate + 'T12:00:00', status: 'Scheduled' },
+    ];
+    Object.assign(dashboardApi.stats, {
+      total_appointments_today: 2,
+      gross_receivables: 1600,
+      patient_credit_liabilities: 400,
+      net_position: 1200,
+    });
+    const alerts = Array.from({ length: 24 }, (_, i) => ({
+      order_id: i + 1,
+      appointment_id: appointments[0].id,
+      patient_id: 123,
+      patient_name: appointments[0].patient_name,
+      appointment_date_time: appointments[0].date_time,
+      work_type: 'Sample lab order ' + (i + 1),
+    }));
+    await page.route(/\/lab-orders\/alerts\/upcoming/, route => route.fulfill({ json: { success: true, data: alerts } }));
+    await page.route(/\/treatment-mining\/summary/, route => route.fulfill({
+      json: { success: true, data: { enabled: true, patients_count: 12, parked_value_egp: 57000 } },
+    }));
+    await page.goto('/');
+    const pending = page.getByRole('button', { name: /Pending lab orders.*24/ });
+    await expect(pending).toBeVisible();
+    await expect(page.getByRole('button', { name: /Patients to follow up.*12/ })).toBeVisible();
+    await expect(page.getByTestId('dashboard-patient-position-card')).toBeAttached();
+    const list = page.getByTestId('dashboard-today-list');
+    const first = list.getByRole('button', { name: /Synthetic Patient/ });
+    await expect(first).toBeInViewport({ ratio: 1 });
+    await expect(list.getByRole('link')).toHaveAttribute('href', '/patients/123?tab=labs');
+    const waiting = page.getByRole('button', { name: /^Waiting/ });
+    await waiting.click();
+    await expect(list.getByRole('button')).toHaveCount(1);
+    const top = await first.evaluate(node => node.getBoundingClientRect().top);
+    await pending.click();
+    const panel = page.getByRole('dialog');
+    await expect(panel).toHaveAttribute('data-dentix-overlay', viewport.width < 768 ? 'bottom-sheet' : 'drawer');
+    await expect(panel.getByRole('link', { name: 'Open order' })).toHaveCount(24);
+    await page.keyboard.press('Escape');
+    await expect(panel).toHaveCount(0);
+    await expect(pending).toBeFocused();
+    await expect(waiting).toHaveAttribute('aria-pressed', 'true');
+    await expect.poll(() => first.evaluate(node => node.getBoundingClientRect().top)).toBe(top);
+    await expect(page.getByTestId('dashboard-today-count')).toContainText('2 Appointments');
+    await page.getByRole('button', { name: /Status and clinic efficiency/ }).click();
+    await expect(page.locator('#dashboard-performance')).toBeVisible();
+  });
+}

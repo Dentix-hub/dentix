@@ -406,6 +406,15 @@
         }
     },
     "dashboard": {
+        "attention": {
+            "title": "يحتاج انتباهك",
+            "lab": "تنبيهات المعمل للـ٢٤ ساعة القادمة",
+            "pending": "طلبات معمل لم تصل بعد ({{total}})",
+            "follow_up": "مرضى لمتابعة العلاج ({{total}})",
+            "follow_up_title": "متابعة العلاجات المتوقفة"
+        },
+        "schedule_filter": "تصفية مواعيد اليوم",
+        "performance": "توزيع الحالات وكفاءة العيادة",
         "welcome": "أهلاً د. {{name}}",
         "clinic_overview_today": "نظرة عامة على أداء العيادة اليوم",
         "new_patients_today": "مرضى جدد",
@@ -427,7 +436,8 @@
         },
         "no_appointments_today": "لا توجد مواعيد متبقية اليوم",
         "add_new_appointment": "إضافة موعد جديد",
-        "view_full_schedule": "عرض الجدول الكامل",
+        "view_full_schedule": "الجدول الكامل",
+        "due_today": "مستحقات اليوم",
         "daily_income_details": "تفاصيل الدخل اليومي",
         "outstanding_today": "المستحقات الآجلة (اليوم)",
         "no_financial_data": "لا توجد بيانات مالية كافية للعرض",

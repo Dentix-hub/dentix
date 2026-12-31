@@ -431,6 +431,36 @@ describe('Dashboard data states', () => {
         expect(screen.getByText('33%')).toBeInTheDocument();
     });
 
+    it('filters only the schedule and groups arrival and chair aliases without changing daily totals', async () => {
+        const visits = [
+            ...SAMPLE_APPOINTMENTS,
+            { id: 106, patient_name: 'Arrival', date_time: '2026-11-22T11:00:00', status: 'Arrived' },
+            { id: 107, patient_name: 'In treatment', date_time: '2026-11-22T12:00:00', status: 'In Progress' },
+            { id: 108, patient_name: 'Chair', date_time: '2026-11-22T13:00:00', status: 'In-Chair' },
+        ];
+        vi.spyOn(api, 'get').mockImplementation(async (url) => {
+            if (url === '/api/v1/stats/dashboard') return { data: VALID_STATS };
+            if (url === '/api/v1/appointments') return { data: visits };
+            throw new Error(`Unexpected GET ${url}`);
+        });
+        renderDashboard();
+
+        const filters = within(await screen.findByRole('group', { name: /Filter today/ }));
+        const list = within(screen.getByTestId('dashboard-today-list'));
+        fireEvent.click(filters.getByRole('button', { name: /Waiting/ }));
+        expect(list.getAllByRole('button')).toHaveLength(2);
+        expect(list.getByText('Arrival')).toBeVisible();
+        expect(list.getByText('Youssef Third')).toBeVisible();
+        fireEvent.click(filters.getByRole('button', { name: /In-Chair/ }));
+        expect(list.getAllByRole('button')).toHaveLength(2);
+        expect(list.getByText('In treatment')).toBeVisible();
+        expect(list.getByText('Chair')).toBeVisible();
+        expect(screen.getByTestId('dashboard-today-count')).toHaveTextContent('6 Appointments');
+        expect(screen.getByText('17%')).toBeVisible();
+        fireEvent.click(filters.getByRole('button', { name: /All/ }));
+        expect(list.getAllByRole('button')).toHaveLength(6);
+    });
+
     it('keeps previous same-clinic data on transient 5xx/network refresh failure with warning and clears it on independent retry', async () => {
         let statsMode = 'ok-v1';
         let apptMode = 'ok-v1';

@@ -406,6 +406,15 @@
         }
     },
     "dashboard": {
+        "attention": {
+            "title": "Needs attention",
+            "lab": "Lab alerts for the next 24 hours",
+            "pending": "Pending lab orders ({{total}})",
+            "follow_up": "Patients to follow up ({{total}})",
+            "follow_up_title": "Treatment follow-up"
+        },
+        "schedule_filter": "Filter today’s appointments",
+        "performance": "Status and clinic efficiency",
         "welcome": "Welcome Dr. {{name}}",
         "clinic_overview_today": "Overview of today's clinic performance",
         "new_patients_today": "New Patients",
@@ -427,7 +436,8 @@
         },
         "no_appointments_today": "No remaining appointments today",
         "add_new_appointment": "Add New Appointment",
-        "view_full_schedule": "View Full Schedule",
+        "view_full_schedule": "Full schedule",
+        "due_today": "Due today",
         "daily_income_details": "Daily Income Details",
         "outstanding_today": "Outstanding Dues (Today)",
         "no_financial_data": "Not enough financial data to display",

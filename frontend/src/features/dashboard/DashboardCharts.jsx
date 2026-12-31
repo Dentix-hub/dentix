@@ -18,23 +18,24 @@ const TOOLTIP_CONTENT_STYLE = {
 export function RevenueChart({ data, formatCurrency, revenueLabel }) {
     return (
         <ResponsiveContainer width="100%" height="100%">
-            <AreaChart data={data} margin={{ top: 10, right: 8, left: -18, bottom: 0 }}>
-                <XAxis dataKey="name" interval="preserveStartEnd" axisLine={false} tickLine={false} tick={{ fill: '#64748b', fontSize: 12, fontWeight: 500 }} dy={8} minTickGap={18} />
-                <YAxis axisLine={false} tickLine={false} tick={{ fill: '#64748b', fontSize: 12, fontWeight: 500 }} width={44} />
+            <AreaChart data={data} margin={{ top: 10, right: 8, left: 2, bottom: 0 }}>
+                <XAxis dataKey="name" interval="preserveStartEnd" axisLine={false} tickLine={false} tick={{ fill: 'var(--text-secondary)', fontSize: 12, fontWeight: 500 }} dy={8} minTickGap={18} />
+                <YAxis axisLine={false} tickLine={false} tick={{ fill: 'var(--text-secondary)', fontSize: 12, fontWeight: 500 }} width={54} />
                 <Tooltip
                     contentStyle={TOOLTIP_CONTENT_STYLE}
                     itemStyle={{ color: 'var(--text-primary)', fontWeight: 600, fontSize: '12px' }}
                     formatter={value => [formatCurrency(value), revenueLabel]}
-                    cursor={{ stroke: '#0891B2', strokeWidth: 1.5, strokeDasharray: '4 4' }}
+                    cursor={{ stroke: 'var(--primary-text)', strokeWidth: 1.5, strokeDasharray: '4 4' }}
                 />
                 <Area
-                    type="monotone"
+                    type="linear"
+                    dot={{ r: 3, fill: 'var(--surface)', strokeWidth: 2 }}
                     dataKey="revenue"
-                    stroke="#0891B2"
+                    stroke="var(--primary-text)"
                     strokeWidth={2}
-                    fill="#0891B2"
+                    fill="var(--primary-text)"
                     fillOpacity={0.08}
-                    activeDot={{ r: 4, strokeWidth: 0, fill: '#0891B2' }}
+                    activeDot={{ r: 4, strokeWidth: 0, fill: 'var(--primary-text)' }}
                 />
             </AreaChart>
         </ResponsiveContainer>
@@ -51,7 +52,7 @@ export function StatusChart({ data = [] }) {
                     allowDecimals={false}
                     axisLine={false}
                     tickLine={false}
-                    tick={{ fill: '#64748b', fontSize: 12, fontWeight: 500 }}
+                    tick={{ fill: 'var(--text-secondary)', fontSize: 12, fontWeight: 500 }}
                 />
                 <YAxis
                     type="category"
@@ -59,7 +60,7 @@ export function StatusChart({ data = [] }) {
                     width={92}
                     axisLine={false}
                     tickLine={false}
-                    tick={{ fill: '#64748b', fontSize: 12, fontWeight: 600 }}
+                    tick={{ fill: 'var(--text-secondary)', fontSize: 12, fontWeight: 600 }}
                 />
                 <Tooltip contentStyle={TOOLTIP_CONTENT_STYLE} />
                 <Bar dataKey="value" radius={[0, 6, 6, 0]} barSize={22}>
