@@ -194,7 +194,7 @@ async def backup_auth_callback_post(
 @router.get("/backup/callback")
 async def backup_auth_callback_get(
     request: Request,
-    code: str,
+    code: str = "",
     state: str = None,
     db: AsyncSession = Depends(get_async_db),
 ):
@@ -202,6 +202,8 @@ async def backup_auth_callback_get(
     if state and "." not in state:
         from backend.routers.clinic_google import connection_callback
         return await connection_callback(request=request, code=code, state=state)
+    if not code:
+        raise HTTPException(status_code=422, detail="Missing Google authorization code")
     frontend_url = os.getenv("FRONTEND_URL", "http://localhost:5173")
     destination = "/settings"
 

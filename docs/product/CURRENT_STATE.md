@@ -2,6 +2,11 @@
 # DENTIX Current State Card
 Updated by the executor at the end of every task PR (max 10 lines changed). New Claude/Argon chats start from this file.
 
+- 2026-12-31 · Super Admin → System Settings → Service diagnostics (`/admin/settings?tab=diagnostics`). Select an active clinic for safe Drive and AI checks, recent errors and AR/EN guidance. New Google callback failures use bounded tenant-scoped reason codes. No schema changes.
+- Manual staging check · Select a linked test clinic, verify three Drive folders, send the fixed Groq probe and switch clinics to check isolation. Confirm a clinic admin cannot use the endpoints. Live Google and Groq acceptance for clinic 2 remains open.
+- Local targeted checks · 61 backend and 14 PostgreSQL 15 tests passed with synthetic provider responses. Vitest passed 68/68 on unchanged rerun after one assistant visibility failure under parallel load. Build, lint, high-severity Bandit, design checks and Chromium at 320/390/1366/1512 passed.
+- PR #447 CI follow-up · Synced staging after #446. Diagnostics tests set a synthetic encryption key locally to the test. The Arabic label uses Arabic text. Recheck passed with 4 PostgreSQL tests and 19 frontend tests.
+
 - 2026-12-31 · `chore/ci-governance-hardening` syncs hardened `.github/workflows/cd.yml` from `main` (`#445`), adds top-level `permissions`, job `timeout-minutes`, `NOINHERIT` PG test roles, and 25-file Vitest batching in `ci.yml`, enforces explicit required checks and no-rebase policy in `branch-governance.yml`, removes unused `.github/droplet_known_hosts`, and aligns `DEVELOPMENT_WORKFLOW.md` `release/promotion-*` wording.
 
 - 2026-12-31 · `feat/dashboard-today` puts today's schedule and status filters ahead of financial details on web and PWA. Lab and treatment follow-up details open in a drawer or phone sheet. Existing permissions, business-day logic and accounting calculations remain unchanged.

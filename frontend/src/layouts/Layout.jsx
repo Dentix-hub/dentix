@@ -485,7 +485,7 @@ const Layout = () => {
                                     aria-label={t('super_admin.palette.search_placeholder', 'بحث في النظام...')}
                                     className="flex min-h-11 w-full max-w-md items-center justify-between rounded-control border border-border bg-surface-subtle px-4 py-2 text-sm font-medium text-text-muted transition-colors hover:border-border-strong hover:bg-surface cursor-pointer"
                                 >
-                                    <span className="flex items-center gap-2">
+                                    <span className="flex min-w-0 items-center gap-2">
                                         <Search size={18} className="text-text-muted shrink-0" />
                                         <span className="truncate">{t('super_admin.palette.search_placeholder', 'ابحث عن عيادة، مستخدم، أو صفحة إدارية...')}</span>
                                     </span>
