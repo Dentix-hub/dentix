@@ -113,10 +113,15 @@ class ClinicDriveProvider:
                 body['parents'] = [parent_id]
             try:
                 existing = execute_with_retry(lambda: self.service.files().create(body=body, fields='id,name,mimeType,parents,appProperties,trashed'))
-            except DriveFailure:
-                # A timeout after creation or a 409 can leave a completed
-                # folder. Verify this exact preallocated ID before retrying.
-                existing = self.get_metadata(folder_id)
+            except DriveFailure as creation:
+                # Creation may have completed despite a timeout or conflict.
+                # A missing folder on read-back must not mask the write failure.
+                try:
+                    existing = self.get_metadata(folder_id)
+                except DriveFailure as verification:
+                    if verification.category == 'not_found':
+                        raise creation from None
+                    raise
         if existing.get('id') != folder_id or existing.get('trashed') or existing.get('mimeType') != 'application/vnd.google-apps.folder' or existing.get('appProperties') != properties or (parent_id and parent_id not in existing.get('parents', [])):
             raise DriveFailure('permission')
         return folder_id

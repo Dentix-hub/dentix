@@ -428,3 +428,51 @@ def test_ai_diagnostic_gated_fixed_message_and_redaction(
     history = client.get(endpoint[:-3], headers=super_admin_headers)
     assert history.json()["data"]["errors"][0]["reason"] == "provider_auth_error"
     assert "SECRET" not in result.text + failed.text + history.text
+
+
+@pytest.mark.parametrize("cause,expected", [
+    ("capacity_store_unavailable", "capacity_store"),
+    ("request_exceeds_window_limit", "capacity_size"),
+    ("tpm_exhausted", "capacity_minute"),
+    ("rpd_exhausted", "capacity_day"),
+    ("concurrency_exhausted", "capacity_busy"),
+    ("SECRET unexpected", "provider_capacity_unavailable"),
+])
+def test_ai_diagnostic_capacity_guidance_is_bounded(
+    client, super_admin_headers, test_tenant, monkeypatch, tmp_path, capsys, cause, expected
+):
+    from backend.services.provider_capacity_service import ProviderCapacityService, ProviderCapacityUnavailableError
+
+    _, path, _, digest, _ = _generate_profile(tmp_path, monkeypatch, capsys)
+    monkeypatch.setenv("ENCRYPTION_KEY", Fernet.generate_key().decode())
+    monkeypatch.setenv("EXTERNAL_AI_PHI_MODE", "deidentified")
+    monkeypatch.setenv("AI_PROVIDER_PROFILE_PATH", str(path))
+    monkeypatch.delenv("AI_PROVIDER_PROFILE_B64", raising=False)
+    monkeypatch.setenv("AI_PROVIDER_PROFILE_SHA256", digest)
+    monkeypatch.setenv("AI_GLOBAL_DISABLE", "false")
+    monkeypatch.setenv("AI_READ_ONLY", "false")
+
+    async def deny(**kwargs):
+        raise ProviderCapacityUnavailableError(reason=cause, retry_after_seconds=60, safe_message="SECRET")
+
+    monkeypatch.setattr(ProviderCapacityService, "async_reserve_capacity", staticmethod(deny))
+    base = f"/api/v1/admin/system/diagnostics/{test_tenant.id}"
+    result = client.post(base + "/ai", headers=super_admin_headers)
+    assert result.json()["data"]["reason"] == expected
+    history = client.get(base, headers=super_admin_headers)
+    assert history.json()["data"]["errors"][0]["reason"] == expected
+    assert "SECRET" not in result.text + history.text
+
+
+def test_ai_history_classifies_known_gateway_errors_without_content(
+    client, db_session, super_admin_headers, test_tenant
+):
+    for code in ("response_truncated", "provider_http_error", "provider_deadline_exceeded", "SECRET"):
+        db_session.add(models.AILog(tenant_id=test_tenant.id, trace_id="private-" + code, status="FAILURE",
+                                    input_text="private-input", error_type=code))
+    db_session.commit()
+    history = client.get(f"/api/v1/admin/system/diagnostics/{test_tenant.id}", headers=super_admin_headers)
+    assert {row["reason"] for row in history.json()["data"]["errors"]} == {
+        "ai_response", "provider_http_error", "provider_timeout", "ai_unknown",
+    }
+    assert "private" not in history.text and "SECRET" not in history.text

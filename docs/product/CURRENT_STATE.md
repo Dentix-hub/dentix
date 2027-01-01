@@ -2,6 +2,9 @@
 # DENTIX Current State Card
 Updated by the executor at the end of every task PR (max 10 lines changed). New Claude/Argon chats start from this file.
 
+- 2027-01-01 · Service diagnostics preserve Drive folder creation failures when a second lookup returns 404. The AI probe distinguishes server, request size, concurrency and usage limits. History recognizes more existing gateway failures.
+- Verification · 84 targeted backend tests passed, then 17 readiness tests passed after adding history coverage. All 23 PostgreSQL capacity tests and 11 frontend tests passed. Clinic 2 still needs live Drive and AI verification after deployment.
+
 - 2026-12-31 · Super Admin → System Settings → Service diagnostics (`/admin/settings?tab=diagnostics`). Select an active clinic for safe Drive and AI checks, recent errors and AR/EN guidance. New Google callback failures use bounded tenant-scoped reason codes. No schema changes.
 - Manual staging check · Select a linked test clinic, verify three Drive folders, send the fixed Groq probe and switch clinics to check isolation. Confirm a clinic admin cannot use the endpoints. Live Google and Groq acceptance for clinic 2 remains open.
 - Local targeted checks · 61 backend and 14 PostgreSQL 15 tests passed with synthetic provider responses. Vitest passed 68/68 on unchanged rerun after one assistant visibility failure under parallel load. Build, lint, high-severity Bandit, design checks and Chromium at 320/390/1366/1512 passed.
