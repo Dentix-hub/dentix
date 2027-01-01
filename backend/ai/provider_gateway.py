@@ -2197,8 +2197,13 @@ class ProviderGateway:
             "model": request.model,
             "messages": plan.sanitized_messages,
             "temperature": request.temperature,
-            "max_tokens": max_out,
         }
+        if request.scope == "chat" and request.model in {"openai/gpt-oss-20b", "openai/gpt-oss-120b"}:
+            # Reasoning and the JSON reply share the same verified completion budget.
+            kwargs["max_completion_tokens"] = max_out
+            kwargs["reasoning_effort"] = "low"
+        else:
+            kwargs["max_tokens"] = max_out
         if request.response_format is not None:
             kwargs["response_format"] = request.response_format
         return kwargs

@@ -207,7 +207,7 @@ export function visibleAssistantErrorMessage(error, t, fallbackKey = 'ai_chat.ch
     if (rolloutEntry) {
         return t(rolloutEntry[0], { defaultValue: rolloutEntry[1] });
     }
-    const assistantErrorEntry = ASSISTANT_ERROR_MAP[code];
+    const assistantErrorEntry = ASSISTANT_ERROR_MAP[code === 'provider_http_error' ? 'provider_denied' : code];
     if (assistantErrorEntry) {
         return t(assistantErrorEntry[0], { defaultValue: assistantErrorEntry[1] });
     }

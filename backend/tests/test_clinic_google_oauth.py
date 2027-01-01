@@ -308,3 +308,114 @@ def test_folder_creation_failure_survives_missing_metadata(monkeypatch, status, 
     with pytest.raises(drive.DriveFailure) as mismatch:
         provider.ensure_folder(**params)
     assert mismatch.value.category == "permission"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("missing", [{"images"}, {"root", "backups", "images"}, set()])
+async def test_reconnect_only_reserves_missing_folders(async_db_session, admin_user, monkeypatch, missing):
+    from backend.services.clinic_google_connection import finish_google_connection
+    from backend.services.clinic_drive_provider import DriveFailure
+
+    monkeypatch.setenv("DENTIX_INSTALLATION_ID", "synthetic")
+    monkeypatch.setattr("backend.services.clinic_google_attempts.authorization_url", lambda **kw: kw["state"])
+    user = await async_db_session.get(models.User, admin_user.id)
+    tenant = await async_db_session.get(models.Tenant, user.tenant_id)
+    tenant.google_account_sub = "original"
+    tenant.google_connection_status = "needs_reconnect"
+    tenant.google_root_folder_id = "root"
+    tenant.google_backup_folder_id = "backups"
+    tenant.google_image_folder_id = "images"
+    await async_db_session.commit()
+    reservations = []
+    verified = []
+
+    class Drive:
+        def reserve_ids(self, count):
+            reservations.append(count)
+            return [f"new-{i}" for i in range(count)]
+
+        def get_metadata(self, folder_id):
+            if folder_id in missing:
+                raise DriveFailure("not_found")
+            return {"id": folder_id}
+
+        def ensure_folder(self, *, folder_id, parent_id, **kwargs):
+            if folder_id in missing:
+                raise DriveFailure("transient")  # Drive rejects reuse of a previously issued ID
+            verified.append((folder_id, parent_id))
+            return folder_id
+
+    state, browser = await start_google_attempt(async_db_session, user=user)
+    attempt = (await async_db_session.execute(select(models.GoogleOAuthAttempt))).scalar_one()
+    details = await consume_google_attempt(async_db_session, tenant_id=tenant.id, attempt_id=attempt.id,
+                                           state=state, browser_secret=browser)
+    await finish_google_connection(details=details, identity={"sub": "original", "refresh_token": "new"}, provider=Drive())
+    await async_db_session.refresh(tenant)
+    assert tenant.google_connection_status == "connected"
+    ids = (tenant.google_root_folder_id, tenant.google_backup_folder_id, tenant.google_image_folder_id)
+    assert reservations == ([len(missing)] if missing else [])
+    for old, current in zip(("root", "backups", "images"), ids):
+        assert current.startswith("new-") if old in missing else current == old
+    assert verified == [(ids[0], None), (ids[1], ids[0]), (ids[2], ids[0])]
+
+
+@pytest.mark.asyncio
+async def test_reconnect_keeps_inaccessible_image_folder_with_attached_files(
+    async_db_session, admin_user, test_patient, monkeypatch
+):
+    from unittest.mock import Mock
+    from backend.services.clinic_google_connection import finish_google_connection
+    from backend.services.clinic_drive_provider import DriveFailure
+
+    monkeypatch.setenv("DENTIX_INSTALLATION_ID", "synthetic")
+    tenant = await async_db_session.get(models.Tenant, admin_user.tenant_id)
+    tenant.google_connection_status = "needs_reconnect"
+    tenant.google_account_sub = "original"
+    tenant.google_root_folder_id = "root"
+    tenant.google_backup_folder_id = "backups"
+    tenant.google_image_folder_id = "images"
+    tenant.google_refresh_token = "previous"
+    async_db_session.add(models.Attachment(tenant_id=tenant.id, patient_id=test_patient.id,
+                                          storage_provider="google_drive", file_path="synthetic",
+                                          filename="synthetic", file_type="image"))
+    await async_db_session.commit()
+    drive = Mock()
+    drive.get_metadata.side_effect = [{"id": "root"}, {"id": "backups"}, DriveFailure("not_found")]
+    drive.reserve_ids.return_value = ["replacement"]
+    details = dict(tenant_id=tenant.id, user_id=admin_user.id, generation=tenant.google_connection_generation)
+    with pytest.raises(DriveFailure) as failure:
+        await finish_google_connection(details=details, identity={"sub": "original", "refresh_token": "new"}, provider=drive)
+    assert failure.value.category == "not_found"
+    drive.ensure_folder.assert_not_called()
+    await async_db_session.refresh(tenant)
+    assert tenant.google_image_folder_id == "images" and tenant.google_refresh_token == "previous"
+    assert tenant.google_connection_status == "needs_reconnect"
+
+
+@pytest.mark.parametrize("reason", ["permission", "transient", "reconnect"])
+def test_failed_drive_read_does_not_authorize_replacement(reason):
+    from unittest.mock import Mock
+    from backend.services.clinic_google_connection import _reconnect_folders
+    from backend.services.clinic_drive_provider import DriveFailure
+
+    drive = Mock()
+    drive.get_metadata.side_effect = DriveFailure(reason)
+    with pytest.raises(DriveFailure) as failure:
+        _reconnect_folders(drive, ("root", "backups", "images"))
+    assert failure.value.category == reason
+    drive.reserve_ids.assert_not_called()
+
+
+def test_drive_bad_request_does_not_repeat_the_same_write():
+    import httplib2
+    from googleapiclient.errors import HttpError
+    from unittest.mock import Mock
+    from backend.services.clinic_drive_provider import DriveFailure, execute_with_retry
+
+    request = Mock()
+    request.execute.side_effect = HttpError(httplib2.Response({"status": "400"}), b'{"error":{"message":"private"}}')
+    with patch("backend.services.clinic_drive_provider.time.sleep"), pytest.raises(DriveFailure) as failure:
+        execute_with_retry(lambda: request)
+    request.execute.assert_called_once_with(num_retries=0)
+    assert failure.value.category == "bad_request"
+    assert "private" not in str(failure.value)

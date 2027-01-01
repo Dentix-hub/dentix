@@ -6,6 +6,7 @@ from sqlalchemy import select
 from backend import models
 from backend.core.tenancy import clear_tenant_context, set_current_tenant_id
 from backend.database import AsyncSessionLocal, RlsContext
+from backend.services.clinic_drive_provider import DriveFailure
 from backend.services.clinic_google_attempts import _active_admin
 from backend.services.clinic_google_oauth import GoogleConnectionError
 
@@ -23,6 +24,39 @@ async def _identity(db, tenant_id, user_id):
     if not _active_admin(user, tenant):
         raise GoogleConnectionError('تغير حساب أو صلاحيات مدير العيادة أثناء الربط')
     return tenant
+
+
+def _reconnect_folders(provider, existing):
+    """Only replace inaccessible IDs. Never move or delete a remote folder."""
+    available = list(existing)
+    for index, folder_id in enumerate(existing):
+        try:
+            meta = provider.get_metadata(folder_id)
+        except DriveFailure as exc:
+            if exc.category != "not_found":
+                raise
+            available[index] = None
+        else:
+            if meta.get("trashed") or meta.get("id") != folder_id:
+                raise DriveFailure("permission")
+    # Accessible children still reference the old root. Never reparent them.
+    if not available[0] and any(available[1:]):
+        raise DriveFailure("permission")
+    return tuple(available)
+
+
+async def _protect_images(db, tenant_id):
+    image = await db.scalar(select(models.Attachment.id).where(
+        models.Attachment.tenant_id == tenant_id,
+        models.Attachment.storage_provider == "google_drive",
+    ).limit(1))
+    pending = await db.scalar(select(models.TenantDataOperation.id).where(
+        models.TenantDataOperation.tenant_id == tenant_id,
+        models.TenantDataOperation.kind.in_(("drive_image_delete", "drive_image_cleanup")),
+        models.TenantDataOperation.status != "completed",
+    ).limit(1))
+    if image is not None or pending is not None:
+        raise DriveFailure("not_found")
 
 
 async def finish_google_connection(*, details, identity, provider):
@@ -46,15 +80,25 @@ async def finish_google_connection(*, details, identity, provider):
                 if image:
                     raise GoogleConnectionError('لا يمكن تغيير حساب Google لوجود صور مرتبطة بالحساب الحالي', reason='oauth_account')
             existing = (None, None, None) if changing_account else (tenant.google_root_folder_id, tenant.google_backup_folder_id, tenant.google_image_folder_id)
+            recover = (tenant.google_connection_status == "needs_reconnect"
+                       and tenant.google_account_sub == identity["sub"] and all(existing))
             await db.commit()
-        if all(existing):
-            ids = existing
+        available = await drive_io(_reconnect_folders, provider, existing) if recover else existing
+        replace_images = recover and not available[2]
+        if all(available):
+            ids = available
         else:
-            proposed = await drive_io(provider.reserve_ids, 3)
+            # Previously used IDs cannot be issued again. Keep the reachable
+            # folders and persist fresh reservations before any Drive writes.
+            if not recover:
+                available = (None, None, None)
+            proposed = iter(await drive_io(provider.reserve_ids, available.count(None)))
             async with AsyncSessionLocal(context=RlsContext(tenant_id=tenant_id)) as db:
                 tenant = await _identity(db, tenant_id, user_id)
                 if tenant.google_connection_generation != generation:
                     raise GoogleConnectionError('تغير اتصال Google أثناء الربط، يرجى المحاولة مجددًا', reason='drive_changed')
+                if replace_images:
+                    await _protect_images(db, tenant_id)
                 prior = (await db.execute(select(models.GoogleOAuthAttempt).where(
                     models.GoogleOAuthAttempt.tenant_id == tenant_id,
                     models.GoogleOAuthAttempt.connection_generation == generation,
@@ -65,6 +109,8 @@ async def finish_google_connection(*, details, identity, provider):
                 ).order_by(models.GoogleOAuthAttempt.created_at.asc()))).scalars().first()
                 if prior:
                     ids = (prior.pending_root_id, prior.pending_backup_id, prior.pending_image_id)
+                    if any(old and old != planned for old, planned in zip(available, ids)):
+                        raise DriveFailure("permission")
                 else:
                     attempt = (await db.execute(select(models.GoogleOAuthAttempt).where(
                         models.GoogleOAuthAttempt.id == details['attempt_id'],
@@ -72,8 +118,8 @@ async def finish_google_connection(*, details, identity, provider):
                         models.GoogleOAuthAttempt.user_id == user_id,
                     ).with_for_update())).scalar_one()
                     attempt.pending_account_sub = identity['sub']
-                    attempt.pending_root_id, attempt.pending_backup_id, attempt.pending_image_id = proposed
-                    ids = tuple(proposed)
+                    ids = tuple(folder or next(proposed) for folder in available)
+                    attempt.pending_root_id, attempt.pending_backup_id, attempt.pending_image_id = ids
                 await db.commit()
         common = {'tenant_id': tenant_id, 'installation_id': installation, 'account_sub': identity['sub']}
         await drive_io(provider.ensure_folder, folder_id=ids[0], name='DENTIX', parent_id=None, kind='root', **common)
@@ -90,6 +136,8 @@ async def finish_google_connection(*, details, identity, provider):
                 ).limit(1))).first()
                 if image:
                     raise GoogleConnectionError('لا يمكن تغيير حساب Google لوجود صور مرتبطة بالحساب الحالي', reason='oauth_account')
+            if replace_images:
+                await _protect_images(db, tenant_id)
             tenant.google_refresh_token = identity['refresh_token']
             tenant.google_account_sub = identity['sub']
             tenant.google_account_email = identity.get('email')

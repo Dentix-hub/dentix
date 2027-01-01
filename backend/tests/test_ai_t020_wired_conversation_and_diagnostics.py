@@ -1766,3 +1766,31 @@ async def test_t020_concurrent_local_cancellation_replay_and_changed_body_confli
         sync_engine.dispose()
     finally:
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_quick_debtors_uses_clinic_read_and_still_enforces_role(pg_t020_env, monkeypatch):
+    engine = create_async_engine(pg_t020_env["restricted_async_url"], future=True)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    agent = AIAgent()
+    provider = AsyncMock(side_effect=RuntimeError("provider unavailable"))
+    agent.client = make_async_test_double(provider)
+    monkeypatch.setattr("backend.services.ai_service.get_agent", lambda: agent)
+    try:
+        for uid, allowed in ((102, True), (101, False)):
+            user = await _load_user(factory, uid, 1)
+            async with _http_client_for_user(factory, user) as client:
+                conv = await client.post("/api/v1/ai/conversations", json={"kind": "general"})
+                url = "/api/v1/ai/conversations/" + conv.json()["data"]["id"] + "/send"
+                response = await client.post(url, json={"text": "مين عليه فلوس"})
+                assert response.status_code == 200
+                data = response.json()["data"]
+                assert data["success"] is allowed, data
+                if allowed:
+                    assert data["tool"] == "get_patients_with_balance"
+                    assert data["request_status"] == "committed"
+                else:
+                    assert data["request_status"] == "denied", data
+        provider.assert_not_awaited()
+    finally:
+        await engine.dispose()

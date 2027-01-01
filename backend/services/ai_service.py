@@ -4303,7 +4303,7 @@ class AIService:
                         error_code=err_code,
                         dispatched=True,
                     )
-                    if invalid_model_output
+                    if invalid_model_output and dispatched_flag is not False
                     else settlement_evidence
                 )
                 await self._settle_reservation(
@@ -4327,7 +4327,7 @@ class AIService:
                     operation=operation,
                     request_status=req_status,
                     safe_error_code=err_code,
-                    dispatched=True,
+                    dispatched=bool(settlement_evidence.dispatched),
                     tool_name=tool_name,
                     has_patient_scope=has_patient_scope,
                 )
@@ -4956,7 +4956,7 @@ class AIService:
                     operation=operation,
                     request_status=req_status,
                     safe_error_code=err_code,
-                    dispatched=True,
+                    dispatched=bool(settlement_evidence.dispatched),
                     tool_name=tool_name,
                     has_patient_scope=has_patient_scope,
                 )
@@ -5011,7 +5011,8 @@ class AIService:
                     req_fingerprint=req_fingerprint,
                     operation=operation,
                     has_patient_scope=has_patient_scope,
-                    dispatched=True,
+                    dispatched=bool(settlement_evidence.dispatched),
+                    provider_excluded=dispatched_flag is False,
                 )
             except HTTPException as http_exc:
                 if hasattr(self.db, "rollback"):
@@ -5030,7 +5031,7 @@ class AIService:
                     operation=operation,
                     request_status="denied" if http_exc.status_code == 403 else "failed",
                     safe_error_code=err_code,
-                    dispatched=True,
+                    dispatched=bool(settlement_evidence.dispatched),
                     tool_name=tool_name,
                     has_patient_scope=has_patient_scope,
                 )
@@ -5054,7 +5055,7 @@ class AIService:
                     operation=operation,
                     request_status="failed",
                     safe_error_code="persistence_failed",
-                    dispatched=True,
+                    dispatched=bool(settlement_evidence.dispatched),
                     tool_name=tool_name,
                     has_patient_scope=has_patient_scope,
                 )

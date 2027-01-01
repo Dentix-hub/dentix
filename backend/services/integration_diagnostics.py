@@ -23,7 +23,7 @@ logger = logging.getLogger(__name__)
 _DRIVE_CODES = {
     "oauth_client", "oauth_redirect", "oauth_timeout", "encryption_key_invalid",
     "drive_reconnect", "drive_permission", "drive_not_found", "drive_transient",
-    "drive_quota", "drive_conflict", "drive_rate_limit", "drive_changed", "drive_disconnected",
+    "drive_quota", "drive_bad_request", "drive_conflict", "drive_rate_limit", "drive_changed", "drive_disconnected",
     "drive_incomplete", "drive_timeout", "oauth_browser", "oauth_exchange",
     "oauth_consent", "oauth_folders", "oauth_account", "oauth_scope",
     "oauth_identity", "oauth_offline", "installation_missing", "drive_config",

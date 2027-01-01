@@ -2269,3 +2269,57 @@ def test_shared_sync_sdk_warm_cached_connection_timeout_aborts_worker_without_br
                 cs.close()
             except OSError:
                 pass
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("model", ["openai/gpt-oss-20b", "openai/gpt-oss-120b"])
+async def test_gpt_oss_chat_sends_current_completion_limit_with_low_reasoning(monkeypatch, tmp_path, model):
+    monkeypatch.setenv("EXTERNAL_AI_PHI_MODE", "deidentified")
+    configure_synthetic_provider_env(monkeypatch, tmp_path)
+    transport, send = _make_async_transport(_make_completion('{"status":"ok"}'))
+    result = await ProviderGateway().execute_async(
+        ProviderRequest(messages=_sample_messages("Reply in JSON."), model=model, scope="chat", max_tokens=256),
+        transport_client=transport,
+    )
+    assert result.outcome == ProviderOutcome.SUCCEEDED
+    send.assert_awaited_once()
+    params = send.await_args.kwargs
+    assert params.get("max_completion_tokens") == 256 and "max_tokens" not in params
+    assert params["reasoning_effort"] == "low"
+    assert params["response_format"] == {"type": "json_object"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("text,tool", [
+    ("Who owes money", "get_patients_with_balance"),
+    ("مين حاجز النهاردة", "get_appointments"),
+    ("Who is booked today", "get_appointments"),
+    ("الموظفين", "get_users_list"),
+    ("List employees", "get_users_list"),
+    ("معلومات العيادة", "get_clinic_info"),
+    ("Clinic info", "get_clinic_info"),
+])
+async def test_quick_reads_only_choose_registered_read_tools(monkeypatch, text, tool):
+    from backend.ai.tools.registry import tool_registry
+
+    monkeypatch.setattr(knowledge_store, "search", lambda *args, **kwargs: [])
+    agent = AIAgent()
+    agent.client, send = _make_async_transport(RuntimeError("unavailable"))
+    result = await agent.process(text, tenant_id=923, user_id=123)
+    assert result["tool"] == tool
+    assert not tool_registry.get_definition(tool).is_write
+    assert result["_provider_dispatched"] is False
+    send.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_freeform_containing_shortcut_still_uses_provider(monkeypatch, tmp_path):
+    monkeypatch.setenv("EXTERNAL_AI_PHI_MODE", "deidentified")
+    monkeypatch.setattr(knowledge_store, "search", lambda *args, **kwargs: [])
+    configure_synthetic_provider_env(monkeypatch, tmp_path)
+    agent = AIAgent()
+    agent.client, send = _make_async_transport(_make_completion('{"tool":"response","message":"synthetic"}'))
+    result = await agent.process("مين عليه فلوس الشهر ده", tenant_id=925, user_id=123)
+    send.assert_awaited_once()
+    assert result["tool"] == "response"
+    assert result["_provider_dispatched"] is True
