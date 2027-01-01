@@ -30,6 +30,20 @@ from backend.services.ai_egress_policy import AIEgressDenied
 logger = logging.getLogger(__name__)
 
 
+# Exact, read-only shortcuts from ai_chat.quick_queries. Free-form requests
+# still go through the provider. The service authorizes and executes both.
+_QUICK_READS = {
+    "مين عليه فلوس": "get_patients_with_balance",
+    "who owes money": "get_patients_with_balance",
+    "مين حاجز النهاردة": "get_appointments",
+    "who is booked today": "get_appointments",
+    "الموظفين": "get_users_list",
+    "list employees": "get_users_list",
+    "معلومات العيادة": "get_clinic_info",
+    "clinic info": "get_clinic_info",
+}
+
+
 class AIAgent:
     def __init__(self):
         # Transport is exclusively managed fail-closed by ProviderGateway.
@@ -212,6 +226,18 @@ class AIAgent:
 
         safe_input = sanitized_ctx.user_input
         rag_context = sanitized_ctx.rag_context
+
+        if not scribe_mode and safe_input == user_input and not last_entity:
+            tool = _QUICK_READS.get(safe_input.strip().casefold())
+            if tool:
+                result = {
+                    "tool": tool,
+                    "parameters": {"date": "today"} if tool == "get_appointments" else {},
+                    "_provider_dispatched": False,
+                    "provider_outcome": ProviderOutcome.NOT_DISPATCHED.value,
+                }
+                self._validate_tool_call(result)
+                return result
 
         # 2. Select Model (Using Safe Input)
         model_name = SmartModelRouter.select_model(safe_input)

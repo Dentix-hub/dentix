@@ -72,6 +72,11 @@ describe('quota vs provider capacity', () => {
             .toBe('ai_chat.errors.service_unavailable');
     });
 
+    it('distinguishes a provider request rejection from loss of connectivity', () => {
+        expect(visibleAssistantErrorMessage({ error: 'provider_http_error', message: 'private' }, tKey))
+            .toBe('ai_chat.errors.provider_denied');
+    });
+
     it('uses an injected translator without leaking technical text', () => {
         const translator = vi.fn((key) => `translated:${key}`);
         expect(visibleAssistantErrorMessage({ request_status: 'capacity_blocked', message: 'private' }, translator)).toBe('translated:ai_chat.provider_capacity_unavailable');

@@ -2,6 +2,10 @@
 # DENTIX Current State Card
 Updated by the executor at the end of every task PR (max 10 lines changed). New Claude/Argon chats start from this file.
 
+- 2027-01-01 · Same-account Drive reconnection checks saved folders before reserving missing IDs. It blocks replacement of referenced image folders. Existing remote files are untouched and missing folders may be replaced with empty ones.
+- General chat routes the four exact AR/EN shortcuts through authorized read tools. Free-form GPT-OSS chat uses max_completion_tokens and low reasoning effort. Provider HTTP errors have a separate message from network failures.
+- Verification · 173 targeted backend tests, 4 PostgreSQL 15 callback and isolation tests and 63 frontend tests passed. A further 43 tests passed after the Drive 400 retry fix. Live Google and Groq verification is pending on staging.
+
 - 2027-01-01 · Service diagnostics preserve Drive folder creation failures when a second lookup returns 404. The AI probe distinguishes server, request size, concurrency and usage limits. History recognizes more existing gateway failures.
 - Verification · 84 targeted backend tests passed, then 17 readiness tests passed after adding history coverage. All 23 PostgreSQL capacity tests and 11 frontend tests passed. Clinic 2 still needs live Drive and AI verification after deployment.
 

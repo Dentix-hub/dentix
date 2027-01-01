@@ -19,6 +19,7 @@ class DriveFailure(Exception):
         self.category = category
         super().__init__({
             'reconnect': 'يرجى إعادة ربط Google Drive',
+            'bad_request': 'رفض Google Drive صيغة الطلب',
             'quota': 'مساحة Google Drive غير كافية',
             'rate_limit': 'طلبات Google Drive كثيرة، يرجى المحاولة لاحقًا',
             'transient': 'Google Drive غير متاح مؤقتًا',
@@ -47,6 +48,8 @@ def classify_error(error):
             return 'conflict'
         if code == 429 or reasons & {'rateLimitExceeded', 'userRateLimitExceeded'}:
             return 'rate_limit'
+        if code == 400:
+            return 'bad_request'
         if code >= 500:
             return 'transient'
         if code == 403:
