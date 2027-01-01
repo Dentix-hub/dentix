@@ -85,6 +85,23 @@ _KEY_REDACTION_PATTERN = re.compile(r"gsk_[A-Za-z0-9_-]+")
 _BEARER_REDACTION_PATTERN = re.compile(r"(Bearer\s+)[A-Za-z0-9._-]+", re.IGNORECASE)
 _HEX64_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 
+# Keep the public capacity error stable. Only bounded categories can reach
+# the administrator probe, never the underlying exception or window counts.
+_CAPACITY_DIAGNOSTICS = {
+    "capacity_store_unavailable": "capacity_store",
+    "unbounded_session_checkout": "capacity_store",
+    "capacity_handoff_failed": "capacity_store",
+    "capacity_lock_timeout": "capacity_busy",
+    "concurrency_exhausted": "capacity_busy",
+    "request_exceeds_window_limit": "capacity_size",
+    "tpm_exhausted": "capacity_minute",
+    "rpm_exhausted": "capacity_minute",
+    "tpd_exhausted": "capacity_day",
+    "rpd_exhausted": "capacity_day",
+    "provider_reset_cooldown_minute": "capacity_cooldown",
+    "provider_reset_cooldown_day": "capacity_cooldown",
+}
+
 _SAFE_RESPONSE_HEADERS = (
     "x-request-id",
     "x-ratelimit-limit-requests",
@@ -190,6 +207,7 @@ class ProviderResult:
     attempt_count: int = 0
     retry_count: int = 0
     retry_refused_reason: Optional[str] = None
+    capacity_diagnostic: Optional[str] = None
 
 
 class ProviderGatewayError(ValueError):
@@ -2648,6 +2666,7 @@ class ProviderGateway:
             status_code=429,
             error_code=PROVIDER_CAPACITY_ERROR_CODE,
             error_type="ProviderCapacityUnavailable",
+            capacity_diagnostic=_CAPACITY_DIAGNOSTICS.get(exc.reason),
             error_message=exc.safe_message,
             retryable=True,
             headers={"retry-after": str(exc.retry_after_seconds)},

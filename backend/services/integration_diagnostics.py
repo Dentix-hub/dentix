@@ -23,14 +23,17 @@ logger = logging.getLogger(__name__)
 _DRIVE_CODES = {
     "oauth_client", "oauth_redirect", "oauth_timeout", "encryption_key_invalid",
     "drive_reconnect", "drive_permission", "drive_not_found", "drive_transient",
-    "drive_quota", "drive_rate_limit", "drive_changed", "drive_disconnected",
+    "drive_quota", "drive_conflict", "drive_rate_limit", "drive_changed", "drive_disconnected",
     "drive_incomplete", "drive_timeout", "oauth_browser", "oauth_exchange",
     "oauth_consent", "oauth_folders", "oauth_account", "oauth_scope",
     "oauth_identity", "oauth_offline", "installation_missing", "drive_config",
 }
-_AI_CODES = {
+_CAPACITY_CODES = {
+    "capacity_store", "capacity_size", "capacity_minute", "capacity_day", "capacity_busy", "capacity_cooldown",
+}
+_AI_CODES = _CAPACITY_CODES | {
     "provider_timeout", "provider_connection_error", "provider_auth_error",
-    "provider_server_error", "provider_capacity_unavailable", "provider_denied",
+    "provider_server_error", "provider_http_error", "provider_capacity_unavailable", "provider_denied",
     "rate_limited", "ai_egress_denied", "model_not_allowlisted", "profile_scope_denied",
     "ai_response", "plan_restricted", "quota_exceeded", "permission_denied",
     "provider_key_missing", "provider_key_must_be_single", "encryption_key_invalid",
@@ -38,6 +41,17 @@ _AI_CODES = {
     "provider_profile_key_fingerprint_mismatch", "provider_profile_sha256_mismatch",
     "provider_profile_path_missing", "provider_profile_ambiguous_config",
     "ai_globally_disabled", "ai_read_only_mode", "ai_config", "ai_uncertain",
+}
+_AI_REASON_ALIASES = {
+    "limit_exceeded": "quota_exceeded",
+    "provider_deadline_exceeded": "provider_timeout",
+    "pre_send_connect_error": "provider_connection_error",
+    "response_truncated": "ai_response",
+    "empty_content": "ai_response",
+    "invalid_json_output": "ai_response",
+    "non_object_json_output": "ai_response",
+    "empty_choices": "ai_response",
+    "invalid_provider_output": "ai_response",
 }
 _ACTIONS = {"drive": "DRIVE_DIAGNOSTIC", "ai": "AI_DIAGNOSTIC", "oauth": "DRIVE_LINK_FAILED"}
 
@@ -150,7 +164,7 @@ async def _errors(db, tenant_id: int):
         ai.tenant_id == tenant_id, ai.status.in_(("FAILURE", "BLOCKED", "UNCERTAIN")),
     ).order_by(ai.created_at.desc()).limit(8))
     for code, when in failures:
-        add("ai", "quota_exceeded" if code == "limit_exceeded" else code, when)
+        add("ai", _AI_REASON_ALIASES.get(code, code), when)
     upload_reason = case(
         (system.message.startswith("HTTP 400 response (يرجى إعادة ربط Google Drive"), "drive_reconnect"),
         (system.message.startswith("HTTP 503 response (google_drive_storage_required)"), "drive_disconnected"),
@@ -221,8 +235,10 @@ async def _test_ai(gates):
         return "ai_uncertain"
     if result.outcome == ProviderOutcome.SUCCEEDED and result.dispatched:
         return "ok" if result.parsed_json == {"status": "ok"} else "ai_response"
-    if result.error_code in {"response_truncated", "empty_content", "invalid_json_output", "non_object_json_output"}:
-        return "ai_response"
+    if result.error_code in _AI_REASON_ALIASES:
+        return _AI_REASON_ALIASES[result.error_code]
+    if result.error_code == "provider_capacity_unavailable" and result.capacity_diagnostic in _CAPACITY_CODES:
+        return result.capacity_diagnostic
     if result.error_code in _AI_CODES:
         return result.error_code
     if result.outcome == ProviderOutcome.MAYBE_DISPATCHED:

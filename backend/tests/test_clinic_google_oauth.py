@@ -264,3 +264,47 @@ def test_drive_backup_listing_checks_folder_metadata_and_pagination():
     assert calls[0]['pageToken'] == 'previous'
     with pytest.raises(DriveFailure):
         provider.list_backups(folder_id='other-folder', tenant_id=7, installation_id='env')
+
+
+@pytest.mark.parametrize("status,reason,expected", [
+    (403, "storageQuotaExceeded", "quota"),
+    (403, "insufficientFilePermissions", "permission"),
+    (401, "authError", "reconnect"),
+    (409, "conflict", "conflict"),
+    (404, "notFound", "not_found"),
+])
+def test_folder_creation_failure_survives_missing_metadata(monkeypatch, status, reason, expected):
+    import json
+    from unittest.mock import Mock
+
+    import httplib2
+    from googleapiclient.errors import HttpError
+
+    from backend.services import clinic_drive_provider as drive
+
+    def error(code, name):
+        body = json.dumps({"error": {"errors": [{"reason": name}]}}).encode()
+        return HttpError(httplib2.Response({"status": str(code)}), body)
+
+    service = Mock()
+    files = service.files.return_value
+    files.get.return_value.execute.side_effect = error(404, "notFound")
+    files.create.return_value.execute.side_effect = error(status, reason)
+    config = {"web": {"client_id": "id", "client_secret": "fake", "token_uri": "https://example.test/token"}}
+    monkeypatch.setattr(drive, "oauth_config", lambda: (config, "https://example.test/callback", 7))
+    monkeypatch.setattr(drive, "build", lambda *args, **kwargs: service)
+    provider = drive.ClinicDriveProvider("synthetic")
+    params = dict(folder_id="reserved", name="DENTIX", parent_id=None, tenant_id=1,
+                  installation_id="synthetic", account_sub="account", kind="root")
+    with pytest.raises(drive.DriveFailure) as failure:
+        provider.ensure_folder(**params)
+    assert failure.value.category == expected
+
+    # A previous request may have completed. Only accept the exact matching folder.
+    created = files.create.call_args.kwargs["body"]
+    files.get.return_value.execute.side_effect = [error(404, "notFound"), created]
+    assert provider.ensure_folder(**params) == "reserved"
+    files.get.return_value.execute.side_effect = [error(404, "notFound"), {**created, "appProperties": {}}]
+    with pytest.raises(drive.DriveFailure) as mismatch:
+        provider.ensure_folder(**params)
+    assert mismatch.value.category == "permission"
