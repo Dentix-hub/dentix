@@ -6,9 +6,9 @@ import asyncio
 import hashlib
 import os
 import uuid
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timezone
-from typing import AsyncIterator
+from typing import AsyncIterator, Iterator
 
 import psycopg2
 import pytest
@@ -30,8 +30,9 @@ from backend.models.assistant import (
     AssistantMessage,
 )
 from backend.routers.auth.dependencies import get_current_user
+from backend.scripts import preflight_migrations
 from backend.services.assistant_storage import store_assistant_action_draft
-from scripts.ops.synthetic_pg_harness import DisposablePostgresCluster
+from scripts.ops.synthetic_pg_harness import DisposablePostgresCluster, locate_pg_bin_dir
 
 
 def _to_asyncpg_url(pg_url: str) -> str:
@@ -44,22 +45,127 @@ def _to_asyncpg_url(pg_url: str) -> str:
     return pg_url
 
 
+def _resolve_pg_base_url() -> str | None:
+    for key in ("TEST_DATABASE_URL", "DATABASE_URL"):
+        candidate = os.environ.get(key, "")
+        if candidate.startswith(("postgresql://", "postgres://")):
+            return candidate
+    if os.environ.get("DENTIX_REQUIRE_PG_TESTS") == "1":
+        return "postgresql://postgres:postgres@localhost:5432/postgres"
+    return None
+
+
+def _has_local_pg15_binaries() -> bool:
+    try:
+        locate_pg_bin_dir(preferred_major=15, require_major=15)
+        return True
+    except RuntimeError:
+        return False
+
+
+def _create_temp_pg_db(base_url: str) -> tuple[str, str]:
+    db_name = f"dentix_t015_{uuid.uuid4().hex[:10]}"
+    admin_url = base_url.rsplit("/", 1)[0] + "/postgres"
+    conn = psycopg2.connect(admin_url)
+    conn.autocommit = True
+    try:
+        with conn.cursor() as cur:
+            cur.execute(f'CREATE DATABASE "{db_name}"')
+    finally:
+        conn.close()
+    return db_name, base_url.rsplit("/", 1)[0] + f"/{db_name}"
+
+
+def _drop_temp_pg_db(base_url: str, db_name: str) -> None:
+    admin_url = base_url.rsplit("/", 1)[0] + "/postgres"
+    conn = psycopg2.connect(admin_url)
+    conn.autocommit = True
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+                "WHERE datname = %s AND pid <> pg_backend_pid()",
+                (db_name,),
+            )
+            cur.execute(f'DROP DATABASE IF EXISTS "{db_name}"')
+    finally:
+        conn.close()
+
+
+def _run_alembic_upgrade(db_url: str) -> None:
+    prev_db_url = os.environ.get("DATABASE_URL")
+    os.environ["DATABASE_URL"] = db_url
+    try:
+        preflight_migrations.run_alembic_upgrade()
+    finally:
+        if prev_db_url is None:
+            os.environ.pop("DATABASE_URL", None)
+        else:
+            os.environ["DATABASE_URL"] = prev_db_url
+
+
+def _ensure_restricted_role(db_url: str) -> str:
+    role_name = "dentix_t015_restricted"
+    role_pw = "dentix_t015_pw"
+    engine = create_engine(db_url, future=True)
+    try:
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    f"""
+                    DO $$
+                    BEGIN
+                        IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{role_name}') THEN
+                            CREATE ROLE {role_name} LOGIN PASSWORD '{role_pw}'
+                            NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+                        END IF;
+                    END $$;
+                    """
+                )
+            )
+            conn.execute(text(f"GRANT USAGE ON SCHEMA public TO {role_name}"))
+            conn.execute(
+                text(f"GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO {role_name}")
+            )
+            conn.execute(
+                text(f"GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO {role_name}")
+            )
+    finally:
+        engine.dispose()
+
+    without_scheme = db_url.split("://", 1)[1]
+    host_and_db = without_scheme.split("@", 1)[1]
+    return f"postgresql://{role_name}:{role_pw}@{host_and_db}"
+
+
+@contextmanager
+def _isolated_pg_t015_database(base_url: str) -> Iterator[tuple[str, str]]:
+    if _has_local_pg15_binaries():
+        # CI PG release-gate supplies a restricted app login with local PG15 binaries.
+        # Use a disposable cluster for fixed fixture IDs and keep HTTP on its restricted role.
+        with DisposablePostgresCluster(preferred_major=15, require_major=15) as cluster:
+            cluster.run_migrations()
+            cluster.provision_restricted_roles()
+            yield cluster.owner_url, cluster.app_url
+        return
+
+    # Backend Tests + Security runs Postgres 15 as a service container without local server binaries.
+    db_name, db_url = _create_temp_pg_db(base_url)
+    try:
+        _run_alembic_upgrade(db_url)
+        restricted_url = _ensure_restricted_role(db_url)
+        yield db_url, restricted_url
+    finally:
+        _drop_temp_pg_db(base_url, db_name)
+
+
 @pytest.fixture(scope="module")
 def pg_t015_env():
-    enabled = os.environ.get("DENTIX_REQUIRE_PG_TESTS") == "1" or any(
-        os.environ.get(key, "").startswith(("postgresql://", "postgres://"))
-        for key in ("TEST_DATABASE_URL", "DATABASE_URL")
-    )
-    if not enabled:
+    base_url = _resolve_pg_base_url()
+    if base_url is None:
         pytest.skip("PostgreSQL URL not configured for live T015 HTTP tests.")
 
-    # CI supplies a restricted app login. Use a disposable cluster for the
-    # fixed fixture IDs and keep HTTP requests on its non-owner, RLS-bound role.
-    with DisposablePostgresCluster(preferred_major=15, require_major=15) as cluster:
-        cluster.run_migrations()
-        cluster.provision_restricted_roles()
-        db_url = cluster.owner_url
-        restricted_url = cluster.app_url
+    with _isolated_pg_t015_database(base_url) as (db_url, restricted_url):
 
         sync_engine = create_engine(db_url, future=True)
         with sync_engine.begin() as conn:
