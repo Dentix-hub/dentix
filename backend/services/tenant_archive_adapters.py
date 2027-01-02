@@ -1,5 +1,6 @@
-"""Known archive-version adapters for additive attachment storage metadata."""
+"""Upgrade known older clinic archive formats before strict validation."""
 from copy import deepcopy
+from decimal import Decimal, InvalidOperation
 
 from backend.services.tenant_archive import ArchiveError
 
@@ -15,6 +16,10 @@ PRE_PHASE2_TREATMENT_FK_REVISIONS = PRE_TREATMENT_MINING_REVISIONS | {
     'e7f8a9b0c1d2', 'f8a9b0c1d2e3', 'a9b0c1d2e3f4',
 }
 PRE_PHASE2_TARGET_ROLE_REVISIONS = PRE_PHASE2_TREATMENT_FK_REVISIONS | {'20261222a001'}
+PRE_PAYMENT_VOID_REVISIONS = PRE_PHASE2_TARGET_ROLE_REVISIONS | {'20261222b002', '20261226a001'}
+PRE_PATIENT_VERSION_REVISIONS = PRE_PAYMENT_VOID_REVISIONS | {'20261226a002'}
+PRE_INVENTORY_REVISIONS = PRE_PATIENT_VERSION_REVISIONS | {'20261226a003', '20261226a004'}
+PRE_LAB_CREDIT_REVISIONS = PRE_INVENTORY_REVISIONS | {'20261226a005'}
 PR04_ADDED_SECTIONS = frozenset({
     'patient_account_adjustments',
     'installment_plans',
@@ -37,6 +42,59 @@ NEW_ATTACHMENT_DEFAULTS = {
 }
 
 
+def _adapt_inventory(data):
+    """Mirror migration 20261226a005 without changing quantities or estimating costs."""
+    for section, fields in (
+        ('stock_items', ('quantity',)),
+        ('stock_movements', ('change_amount',)),
+        ('material_sessions', ('remaining_est', 'total_amount_consumed')),
+    ):
+        for row in data.get(section, []):
+            for field in fields:
+                if isinstance(row.get(field), float):
+                    row[field] = str(row[field])
+    for row in data.get('stock_items', []):
+        if 'quantity' in row and row['quantity'] is None:
+            row['quantity'] = '0'
+    for row in data.get('material_sessions', []):
+        row.setdefault('opened_quantity', None)
+        row.setdefault('waste_quantity', '0')
+
+    ratios = {row['id']: row.get('packaging_ratio') for row in data.get('materials', [])}
+    batches = {row['id']: row['material_id'] for row in data.get('batches', [])}
+    items = {row['id']: row['batch_id'] for row in data.get('stock_items', [])}
+    for row in data.get('stock_movements', []):
+        row.setdefault('unit_cost_snapshot', None)
+        row.setdefault('notes', None)
+        material = batches.get(items.get(row['stock_item_id']))
+        ratio = ratios.get(material)
+        unknown = (
+            row['reason'] == 'PURCHASE'
+            and Decimal(str(row['change_amount'])) == 1
+            and ratio is not None and Decimal(str(ratio)) > 1
+        )
+        row.setdefault('is_legacy_unknown_ratio', unknown)
+
+
+def _adapt_december_columns(data, revision):
+    if revision in PRE_PAYMENT_VOID_REVISIONS:
+        for section in ('payments', 'installment_payment_allocations'):
+            for row in data.get(section, []):
+                row.setdefault('is_voided', False)
+                row.setdefault('voided_at', None)
+                row.setdefault('void_reason', None)
+                if section == 'payments':
+                    row.setdefault('voided_by_user_id', None)
+    if revision in PRE_PATIENT_VERSION_REVISIONS:
+        for row in data.get('patients', []):
+            row.setdefault('version', 1)
+    if revision in PRE_INVENTORY_REVISIONS:
+        _adapt_inventory(data)
+    for row in data.get('lab_orders', []):
+        row.setdefault('supplier_credit_amount', '0.00')
+        row.setdefault('cancellation_settlement_policy', None)
+
+
 def adapt_archive_version(payload, revision):
     adapt_attachments = revision in PRE_DRIVE_IMAGE_REVISIONS
     adapt_categories = revision in PRE_MATERIAL_CATEGORY_REVISIONS
@@ -50,19 +108,19 @@ def adapt_archive_version(payload, revision):
         and any(section not in payload['data'] for section in DISCLOSED_ADDED_SECTIONS)
     )
     if (
-        not adapt_attachments
-        and not adapt_categories
-        and not adapt_finance
-        and not adapt_lab_fsm
-        and not adapt_treatment_fk
-        and not adapt_target_roles
+        revision not in PRE_LAB_CREDIT_REVISIONS
         and not needs_pr04_disclosure
     ):
         return payload
+    if not isinstance(payload, dict) or not isinstance(payload.get('data'), dict):
+        raise ArchiveError('محتوى النسخة الاحتياطية غير صالح')
     adapted = deepcopy(payload)
     data = adapted.get('data', {})
-    if adapt_categories and isinstance(data, dict) and 'material_categories' not in data:
-        data['material_categories'] = []
+    if revision in PRE_LAB_CREDIT_REVISIONS:
+        try:
+            _adapt_december_columns(data, revision)
+        except (AttributeError, KeyError, TypeError, InvalidOperation) as exc:
+            raise ArchiveError('بيانات النسخة الاحتياطية غير صالحة') from exc
     if adapt_finance and isinstance(data, dict):
         for row in data.get('patients', []):
             if isinstance(row, dict):
@@ -84,6 +142,7 @@ def adapt_archive_version(payload, revision):
                 row.setdefault('is_reversed', False)
                 row.setdefault('reversed_at', None)
                 row.setdefault('reversal_reason', None)
+    if adapt_attachments:
         for row in data.get('attachments', []):
             if not isinstance(row, dict) or set(row) & NEW_ATTACHMENT_DEFAULTS.keys():
                 raise ArchiveError('تنسيق المرفقات القديم غير صالح')
@@ -114,7 +173,10 @@ def adapt_archive_version(payload, revision):
     # an older archive omitting a section with an explicit empty list [].
     if isinstance(data, dict):
         disclosed = set(adapted.get('missing_sections') or ())
-        for section in sorted(DISCLOSED_ADDED_SECTIONS):
+        sections = DISCLOSED_ADDED_SECTIONS
+        if adapt_categories:
+            sections = sections | {'material_categories'}
+        for section in sorted(sections):
             if section not in data:
                 data[section] = []
                 disclosed.add(section)
