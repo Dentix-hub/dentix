@@ -129,12 +129,25 @@ describe('Printable clinic documents', () => {
         expect(screen.getAllByRole('columnheader')).toHaveLength(5);
         expect(screen.getByText('14, 15')).toBeVisible();
         expect(screen.queryByText(/legacy-id/)).toBeNull();
+        expect(screen.queryByText(/\(#/)).toBeNull();
         for (const [label, value] of [['credit_balance', '40.25'], ['refund_total', '2.25'],
             ['general_discount_total', '5.00'], ['transfer_net', '-3.50']]) {
             expect(screen.getByText(`print_invoice.${label}`).nextElementSibling).toHaveTextContent(value);
         }
         expect(screen.queryByText('print_invoice.remaining_total')).toBeNull();
         await waitFor(() => expect(window.print).toHaveBeenCalledTimes(1));
+    });
+
+    it('shows parenthesized clinic file number on printed invoice when assigned', async () => {
+        getPatientInvoice.mockResolvedValueOnce({ data: {
+            clinic_name: 'Test Clinic', invoice_number: 'INV-275', currency: 'EGP',
+            clinic_file_number: 275, patient_name: 'Example',
+            line_items: [{ id: 1, procedure: 'Checkup', cost: 100, discount: 0, net_amount: 100 }],
+            totals: { gross_total: 100, discount_total: 0, net_total: 100, paid_total: 0, remaining_total: 100 },
+        } });
+        openPrint(<PrintInvoice />);
+        expect(await screen.findByText('(#275)')).toBeVisible();
+        expect(screen.getByText('INV-275')).toBeVisible();
     });
 
     it('never opens print on a denied invoice', async () => {

@@ -88,7 +88,7 @@ function DocumentForId({ id }) {
                     <dt>{t('print_invoice.patient_name')}</dt>
                     <dd>
                         <bdi>{invoice.patient_name}</bdi>
-                        {fileNumber != null && <bdi className="doc-file" dir="ltr">#{fileNumber}</bdi>}
+                        {fileNumber != null && <bdi className="doc-file" dir="ltr">(#{fileNumber})</bdi>}
                     </dd>
                 </div>
                 <div>
