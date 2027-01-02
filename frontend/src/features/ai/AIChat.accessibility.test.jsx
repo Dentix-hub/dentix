@@ -248,3 +248,40 @@ describe('AIChat safe outcomes and scoped cache refresh', () => {
         expect(client.getQueryState(unrelated[0])?.isInvalidated).toBeFalsy();
     });
 });
+
+describe('AIChat read results on small screens', () => {
+    it('shows each balance once, keeps the full count and discloses sources on demand', async () => {
+        renderWithCache();
+        await openPanel();
+        sendAIQuery.mockResolvedValueOnce({ data: {
+            success: true, tool: 'get_patients_with_balance',
+            data: {
+                message: '💳 المرضى المدينين: 31 مريض\n💰 إجمالي المستحق: 9,000 جنيه\n• مثال تجريبي: 240 جنيه',
+                patients: [{ name: 'مثال تجريبي', balance: 240 }],
+                display: {
+                    total_outstanding: { state: 'ok', value: '9000.25' },
+                    balances: [{ state: 'ok', value: '240.01' }],
+                },
+                provenance: { source: 'patient_service:bilateral_balance_aggregate', policy: 'RECEIVABLE_READ', retrieved_at: '2027-01-02T03:04:05Z' },
+            },
+        } });
+        const input = screen.getByPlaceholderText('ai_chat.chat.input_placeholder');
+        fireEvent.change(input, { target: { value: 'balances' } });
+        fireEvent.keyPress(input, { key: 'Enter', code: 'Enter', charCode: 13 });
+        const log = screen.getByRole('log');
+        await waitFor(() => expect(log).toHaveTextContent('مثال تجريبي'));
+        expect(log.textContent.match(/مثال تجريبي/g)).toHaveLength(1);
+        expect(log).toHaveTextContent('31');
+        expect(log).toHaveTextContent('9,000.25');
+        expect(log).toHaveTextContent('240.01');
+        expect(log).not.toHaveTextContent(/patient_service|RECEIVABLE_READ|2027-01-02|💳/);
+        const info = screen.getByTestId('ai-source-toggle');
+        expect(info).toHaveAttribute('aria-expanded', 'false');
+        fireEvent.click(info);
+        expect(info).toHaveAttribute('aria-expanded', 'true');
+        expect(screen.getByTestId('ai-read-provenance').querySelector('time')).toHaveAttribute('dateTime', '2027-01-02T03:04:05Z');
+        expect(log.textContent.match(/مثال تجريبي/g)).toHaveLength(1);
+        fireEvent.click(info);
+        expect(screen.queryByTestId('ai-read-provenance')).toBeNull();
+    });
+});

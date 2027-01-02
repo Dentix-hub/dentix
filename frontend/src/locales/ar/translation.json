@@ -2435,6 +2435,30 @@
                 "blocked_conflict": "محجوز: تعارض في الخطوة السابقة"
             }
         },
+        "total_outstanding": "إجمالي المستحق",
+        "show_more_balances": "عرض القائمة المتاحة ({{available}})",
+        "show_less": "عرض أقل",
+        "all_time": "كل الفترات حتى الآن",
+        "needs_selection": "يحتاج إلى تحديد",
+        "source_policies": {
+            "RECEIVABLE_READ": "عرض المستحقات",
+            "SYSTEM_CONFIG": "إعدادات النظام",
+            "APPOINTMENT_READ": "عرض المواعيد",
+            "PAYMENT_READ": "عرض المدفوعات",
+            "REPORT_READ": "عرض التقارير",
+            "CLINICAL_READ": "عرض البيانات الطبية",
+            "EXPENSE_READ": "عرض المصروفات",
+            "PATIENT_READ": "عرض ملفات المرضى",
+            "PATIENT_SEARCH": "البحث عن المرضى"
+        },
+        "source_names": {
+            "staff": "سجل موظفي العيادة",
+            "balances": "أرصدة المرضى من العلاجات والمدفوعات",
+            "appointments": "مواعيد العيادة المتاحة لك",
+            "clinic": "ملخص العيادة",
+            "debt": "الملخص المالي للمريض",
+            "prices": "قائمة الأسعار الافتراضية"
+        },
         "provenance": {
             "source": "المصدر",
             "period": "الفترة",

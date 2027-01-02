@@ -2435,6 +2435,30 @@
                 "blocked_conflict": "Blocked: previous step conflict"
             }
         },
+        "total_outstanding": "Total outstanding",
+        "show_more_balances": "Show available list ({{available}})",
+        "show_less": "Show less",
+        "all_time": "All time to date",
+        "needs_selection": "Selection needed",
+        "source_policies": {
+            "RECEIVABLE_READ": "View receivables",
+            "SYSTEM_CONFIG": "System settings",
+            "APPOINTMENT_READ": "View appointments",
+            "PAYMENT_READ": "View payments",
+            "REPORT_READ": "View reports",
+            "CLINICAL_READ": "View clinical data",
+            "EXPENSE_READ": "View expenses",
+            "PATIENT_READ": "View patient records",
+            "PATIENT_SEARCH": "Search patients"
+        },
+        "source_names": {
+            "staff": "Clinic staff directory",
+            "balances": "Patient balances from treatments and payments",
+            "appointments": "Clinic appointments visible to you",
+            "clinic": "Clinic summary",
+            "debt": "Patient financial summary",
+            "prices": "Default price list"
+        },
         "provenance": {
             "source": "Source",
             "period": "Period",
