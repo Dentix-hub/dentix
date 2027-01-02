@@ -11,6 +11,7 @@ Updated by the executor at the end of every task PR (max 10 lines changed). New 
 
 - 2027-01-02 · Assistant read replies separate the spoken and visible answer from expandable source details. Debtor replies use exact display values once with a four-row preview and an option to expand the returned list. Historical text is unchanged.
 - Local checks · 120 assistant and layout tests passed. The i18n scan timed out under concurrent load and all 8 translation tests passed on an isolated rerun. Production build, ESLint, design guardrails and Chromium checks with synthetic data at 320, 360, 430 and 1024 px passed.
+- PR #452 · T015 conversation tests now seed a disposable PostgreSQL 15 cluster and exercise HTTP requests as a restricted role. The app login no longer needs to create a database. All 124 tests in the selected PostgreSQL release suites passed locally after syncing #451, with zero skips.
 
 - 2027-01-01 · Same-account Drive reconnection checks saved folders before reserving missing IDs. It blocks replacement of referenced image folders. Existing remote files are untouched and missing folders may be replaced with empty ones.
 - General chat routes the four exact AR/EN shortcuts through authorized read tools. Free-form GPT-OSS chat uses max_completion_tokens and low reasoning effort. Provider HTTP errors have a separate message from network failures.
