@@ -134,7 +134,7 @@ async def update_super_admin_profile(
 
 
 
-from backend.core.logging_sanitizer import sanitize_text, sanitize_stack_trace
+from backend.core.logging_sanitizer import safe_error_details, sanitize_text
 
 @router.post("/logs", response_model=StandardResponse[dict])
 @limiter.limit("10/minute")
@@ -147,11 +147,12 @@ async def submit_frontend_log(
     try:
         level = log.level.upper() if log.level else "ERROR"
 
+        message, trace = safe_error_details(log.message, log.context.stack_trace)
         new_log = models.SystemError(
             level=level,
             source="FRONTEND",
-            message=sanitize_text(log.message, max_length=4000) or "Frontend Log",
-            stack_trace=sanitize_stack_trace(log.context.stack_trace, max_length=12000),
+            message=message or "Frontend Log",
+            stack_trace=trace,
             path=sanitize_text(log.context.path, max_length=2048),
             user_agent=sanitize_text(request.headers.get("user-agent"), max_length=512),
             ip_address=request.client.host if request.client else None,
@@ -236,13 +237,14 @@ async def export_system_logs(
 
     # Data
     for log in logs:
+        message, trace = safe_error_details(log.message, log.stack_trace)
         writer.writerow([
             sanitize_csv_text(cell)
             for cell in (
                 log.id,
                 log.level,
                 log.source,
-                log.message,
+                message,
                 log.path,
                 log.method,
                 log.user_id,
@@ -250,7 +252,7 @@ async def export_system_logs(
                 log.ip_address,
                 log.user_agent,
                 log.created_at.isoformat() if log.created_at else "",
-                log.stack_trace,
+                trace,
             )
         ])
 

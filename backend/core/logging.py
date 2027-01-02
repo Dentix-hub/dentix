@@ -18,6 +18,7 @@ from contextvars import ContextVar
 from datetime import datetime, timezone
 from backend.core.logging_sanitizer import (
     BoundedSanitizingFilter,
+    DatabaseErrorFilter,
     sanitize_stack_trace,
     sanitize_text,
 )
@@ -225,6 +226,11 @@ def setup_logging():
         handler.setFormatter(DevFormatter())
 
     root.addHandler(handler)
+
+    # Uvicorn re-logs unhandled ASGI exceptions outside our root formatter.
+    server_logger = logging.getLogger("uvicorn.error")
+    if not any(isinstance(f, DatabaseErrorFilter) for f in server_logger.filters):
+        server_logger.addFilter(DatabaseErrorFilter())
 
     # Suppress noisy third-party loggers
     for noisy in ("uvicorn.access", "sqlalchemy.engine", "httpx", "httpcore", "watchfiles"):
