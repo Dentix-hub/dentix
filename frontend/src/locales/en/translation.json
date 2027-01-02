@@ -5295,6 +5295,7 @@
         }
     },
     "print_invoice": {
+        "title": "Invoice",
         "error_forbidden": "You do not have permission to view this financial invoice",
         "error_load": "Failed to load invoice",
         "loading": "Loading...",
@@ -5323,6 +5324,7 @@
         "currency_egp": "EGP"
     },
     "print_rx": {
+        "title": "Prescription",
         "error_load": "Failed to load prescription data",
         "loading": "Loading prescription data...",
         "default_doctor": "Doctor Name",
