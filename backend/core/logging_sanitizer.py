@@ -6,8 +6,11 @@ from log records, exception traces, and persisted SystemError rows. Enforces str
 
 import logging
 import re
+import traceback
 from decimal import Decimal
 from typing import Any, Dict, Optional
+
+from sqlalchemy.exc import SQLAlchemyError
 
 # Regular expressions for sensitive patterns
 PATTERNS = [
@@ -40,12 +43,78 @@ DEFAULT_MAX_TEXT_LENGTH = 4000
 DEFAULT_MAX_TRACE_LENGTH = 12000
 
 
-def sanitize_text(text: Optional[str], max_length: int = DEFAULT_MAX_TEXT_LENGTH) -> Optional[str]:
+# SQLAlchemy and drivers repeat values in statement text, server DETAIL, and
+# chained exceptions. Treat the whole diagnostic as private, even if truncated.
+_DATABASE_DIAGNOSTIC = re.compile(
+    r"\[\s*(?:sql|parameters)\s*:|\[SQL parameters hidden|"
+    r"\bsqlalchemy\.exc\.|\bsqlalche\.me/e/|"
+    r"\b(?:asyncpg|psycopg2?|sqlite3)\.(?:errors?\.|exceptions?\.|\w*Error\b)|"
+    r"\bDETAIL:\s*(?:Key\s*\(|Failing row contains)|"
+    r"\binvalid input (?:syntax for type|for query argument)|"
+    r"\bduplicate key value violates unique constraint",
+    re.IGNORECASE,
+)
+DATABASE_ERROR = "Database error [REDACTED]"
+
+
+def is_database_error(exc: BaseException | None) -> bool:
+    """Recognize driver failures before rendering values, including wrapped failures."""
+    pending = [exc] if exc else []
+    seen = set()
+    while pending:
+        current = pending.pop()
+        if id(current) in seen:
+            continue
+        seen.add(id(current))
+        if isinstance(current, SQLAlchemyError) or type(current).__module__.split(".")[0] in {
+            "asyncpg", "psycopg", "psycopg2", "sqlite3",
+        }:
+            return True
+        pending.extend(e for e in (current.__cause__, current.__context__) if e is not None)
+        if isinstance(current, BaseExceptionGroup):
+            pending.extend(current.exceptions)
+    return False
+
+
+def safe_exception_details(exc: BaseException) -> tuple[str, str]:
+    if is_database_error(exc):
+        return DATABASE_ERROR, DATABASE_ERROR
+    message, trace = safe_error_details(str(exc), "".join(traceback.format_exception(exc)))
+    return message or "Unknown error", trace or ""
+
+
+def safe_error_details(message: str, trace: str | None) -> tuple[str, str | None]:
+    """Protect both halves of a historical row even if only one identifies the driver."""
+    if _DATABASE_DIAGNOSTIC.search(message or "") or _DATABASE_DIAGNOSTIC.search(trace or ""):
+        return DATABASE_ERROR, DATABASE_ERROR if trace else trace
+    return sanitize_text(message) or "", sanitize_stack_trace(trace)
+
+
+class DatabaseErrorFilter(logging.Filter):
+    """Also guard exception records sent to Uvicorn's independent stderr handler."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if (
+            (record.exc_info and is_database_error(record.exc_info[1]))
+            or (isinstance(record.msg, BaseException) and is_database_error(record.msg))
+            or (isinstance(record.msg, str) and _DATABASE_DIAGNOSTIC.search(record.msg))
+        ):
+            record.msg, record.args = DATABASE_ERROR, ()
+            record.exc_info = record.exc_text = None
+        return True
+
+
+def sanitize_text(text: str | BaseException | None, max_length: int = DEFAULT_MAX_TEXT_LENGTH) -> Optional[str]:
     """Sanitizes text by removing secrets, credentials, and PHI, and capping length."""
     if text is None:
         return None
+    if isinstance(text, BaseException) and is_database_error(text):
+        return DATABASE_ERROR[:max_length]
     if not isinstance(text, str):
         text = str(text)
+
+    if _DATABASE_DIAGNOSTIC.search(text):
+        return DATABASE_ERROR[:max_length]
 
     sanitized = text
     for pattern, replacement in PATTERNS:
@@ -80,7 +149,7 @@ def sanitize_dict(data: Dict[str, Any], *, _depth: int = 0) -> Dict[str, Any]:
             sanitized[k] = sanitize_dict(v, _depth=_depth + 1)
         elif isinstance(v, list):
             sanitized[k] = [
-                sanitize_text(item) if isinstance(item, str)
+                sanitize_text(item) if isinstance(item, (str, BaseException))
                 else sanitize_dict(item, _depth=_depth + 1) if isinstance(item, dict)
                 else float(item) if isinstance(item, Decimal)
                 else item
@@ -89,16 +158,17 @@ def sanitize_dict(data: Dict[str, Any], *, _depth: int = 0) -> Dict[str, Any]:
         elif isinstance(v, Decimal):
             sanitized[k] = float(v)
         elif isinstance(v, Exception):
-            sanitized[k] = str(v)
+            sanitized[k] = sanitize_text(v)
         else:
             sanitized[k] = v
     return sanitized
 
 
-class BoundedSanitizingFilter(logging.Filter):
+class BoundedSanitizingFilter(DatabaseErrorFilter):
     """Logging filter that scrubs sensitive information from LogRecord messages."""
 
     def filter(self, record: logging.LogRecord) -> bool:
+        super().filter(record)
         if isinstance(record.msg, str):
             record.msg = sanitize_text(record.msg)
         if record.args:
@@ -106,6 +176,6 @@ class BoundedSanitizingFilter(logging.Filter):
                 record.args = sanitize_dict(record.args)
             elif isinstance(record.args, tuple):
                 record.args = tuple(
-                    sanitize_text(a) if isinstance(a, str) else a for a in record.args
+                    sanitize_text(a) if isinstance(a, (str, BaseException)) else a for a in record.args
                 )
         return True

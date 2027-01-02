@@ -1,7 +1,8 @@
 from datetime import datetime
 from typing import Literal, Optional
-from pydantic import BaseModel, ConfigDict, Field
-# from . import BaseSchema # Removed undefined import
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from backend.core.logging_sanitizer import safe_error_details
 
 
 class SystemErrorBase(BaseModel):
@@ -33,3 +34,8 @@ class SystemError(SystemErrorBase):
     ip_address: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
+
+    @model_validator(mode="after")
+    def protect_legacy_diagnostics(self):
+        self.message, self.stack_trace = safe_error_details(self.message, self.stack_trace)
+        return self
