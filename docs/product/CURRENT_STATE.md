@@ -3,7 +3,8 @@
 Updated by the executor at the end of every task PR (max 10 lines changed). New Claude/Argon chats start from this file.
 
 - 2027-01-02 · Prescription and invoice previews use shared AR/EN letterheads, mobile layouts and paginated printing. The server still supplies all prescription details and invoice amounts.
-- Local verification passed 15 targeted tests and a frontend build. Chromium generated 12 synthetic A4/A5 PDFs covering 30 pages. Physical printing and staging deployment remain unverified.
+- Blue prescription letterheads now pair doses with numbered medications and keep the sign-off with the last item. A missing dose or doctor name pauses automatic printing for manual review. Unreadable lists, missing patient names and invalid dates cannot print a prescription.
+- Local Chromium checks covered 12 synthetic AR/EN A4/A5 PDFs across 32 pages. All 18 invoice pages remained visually identical. Physical printing and staging deployment remain unverified.
 
 - 2027-01-01 · Same-account Drive reconnection checks saved folders before reserving missing IDs. It blocks replacement of referenced image folders. Existing remote files are untouched and missing folders may be replaced with empty ones.
 - General chat routes the four exact AR/EN shortcuts through authorized read tools. Free-form GPT-OSS chat uses max_completion_tokens and low reasoning effort. Provider HTTP errors have a separate message from network failures.

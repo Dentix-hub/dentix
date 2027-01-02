@@ -84,9 +84,31 @@
 .doc-contact span { gap: 2mm; }
 .doc-contact svg { flex: none; color: var(--accent); }
 
+/* Blue letterhead, dark prescription text and clear boundaries in grayscale. */
+.print-rx {
+  --ink: #102947;
+  --accent: #14539b;
+  --muted: #36506b;
+  --rule: #bfcedf;
+  --wash: #eff6fd;
+}
+.print-rx .doc-masthead { border-bottom-color: var(--accent); padding-bottom: 4mm; }
+.print-rx .doc-masthead::after { border-color: #52a5d6; width: 31%; }
+.print-rx .doc-identity svg {
+  color: white;
+  width: 15mm;
+  padding: 2.4mm;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.print-rx .doc-identity h1 { font-size: 18pt; color: var(--ink); }
+.print-rx .doc-identity p { color: var(--accent); }
 .print-rx .doc-title { display: flex; flex-direction: column-reverse; align-items: center; }
-.print-rx .doc-title h2 { font-size: 11.5pt; }
-.rx-mark { font: italic 700 25pt/1 Georgia, serif; color: var(--accent); }
+.print-rx .doc-title h2 { font-size: 11pt; font-weight: 700; color: var(--accent); }
+.rx-mark { font: italic 700 27pt/1 Georgia, serif; color: var(--accent); }
+.print-rx .doc-patient { padding: 3mm; background: var(--wash); align-items: baseline; }
+.print-rx .doc-patient dt { color: var(--muted); font-weight: 600; }
+.print-rx .doc-patient dd { color: var(--ink); font-size: 12pt; }
 .rx-items li {
   display: flex;
   align-items: baseline;
@@ -95,25 +117,61 @@
   padding: 4mm 0;
   break-inside: avoid;
 }
-.rx-index { font-size: 10pt; font-weight: 700; color: var(--accent); }
-.rx-items h3 { font-weight: 750; font-size: 13pt; }
-.rx-items p, .rx-notes p { white-space: pre-wrap; font-size: 11.5pt; }
+.rx-index {
+  flex: none;
+  min-width: 7mm;
+  line-height: 7mm;
+  border-radius: 50%;
+  border: 1px solid #9db9d6;
+  text-align: center;
+  font-size: 11pt;
+  font-weight: 700;
+  color: var(--accent);
+}
+.rx-drug { flex: 1; min-width: 0; }
+.print-rx .rx-drug h3 { font-weight: 800; font-size: 14pt; line-height: 1.4; color: var(--ink); }
+.rx-drug h3, .rx-drug bdi, .rx-notes p { white-space: pre-wrap; }
+.rx-drug p, .rx-notes p { font-size: 12pt; line-height: 1.65; color: #172436; }
+.rx-drug p { margin-top: 1mm; }
+.rx-drug p span {
+  color: var(--accent);
+  font-weight: 700;
+  font-size: 10pt;
+  border-inline-end: 1pt solid #87accd;
+  padding-inline-end: 2mm;
+  margin-inline-end: 1mm;
+}
 .rx-notes {
   margin-top: 5mm;
   border-inline-start: 2pt solid var(--accent);
-  padding-inline-start: 3mm;
+  padding: 2mm 3mm;
+  background: var(--wash);
   break-inside: avoid;
 }
-.rx-notes h3 { font-size: 10.5pt; font-weight: 700; color: var(--accent); }
-.rx-signoff { break-inside: avoid; padding-top: 14mm; }
+.print-rx .rx-notes h3 { font-size: 11pt; font-weight: 700; color: var(--accent); }
+.rx-signoff { break-inside: avoid; padding-top: 5mm; }
 .rx-signature {
   margin-inline-start: auto;
-  width: 40mm;
-  border-top: 1px solid var(--muted);
+  width: 44mm;
+  border-bottom: 1px dotted var(--muted);
   text-align: center;
+  color: var(--muted);
   font-weight: 600;
   font-size: 10pt;
-  padding-top: 1.5mm;
+  padding-bottom: 12mm;
+}
+.print-rx .doc-contact { margin-top: 5mm; border-top: 1.5pt solid var(--accent); color: var(--ink); }
+.print-review { display: none; }
+@media screen {
+  .print-review {
+    display: block;
+    margin: 0 auto 1rem;
+    max-width: 148mm;
+    background: #fff8e6;
+    color: #65360b;
+    padding: .8rem 1rem;
+    border-inline-start: 3px solid #af5a0e;
+  }
 }
 
 .invoice-items {
@@ -168,6 +226,13 @@
 @media screen and (max-width: 640px) {
   .print-preview { padding: .6rem; }
   .doc-identity svg { width: 2rem; }
+  .print-rx .doc-identity svg { width: 2.5rem; padding: .4rem; }
+  .print-rx .doc-identity h1 { font-size: 1.15rem; }
+  .print-rx .doc-identity p { font-size: .85rem; }
+  .print-rx .doc-patient dd { font-size: 1rem; }
+  .rx-drug p span { display: block; border: 0; }
+  .rx-drug p { margin-top: .3rem; }
+  .print-rx .print-toolbar { flex-wrap: wrap; }
   .doc-identity { gap: .4rem; }
   .doc-identity h1, .doc-title h2 { font-size: 1.1rem; }
   .doc-masthead { gap: .5rem; }
@@ -205,7 +270,9 @@
   .doc-masthead { padding-bottom: 3mm; }
   .doc-patient { padding: 2.5mm 0; }
   .doc-end { break-inside: avoid; }
-  .rx-items, .rx-items > li:last-child { break-after: avoid; }
+  .rx-items { display: contents; }
+  .rx-items > li:last-child { break-after: avoid; }
+  .print-rx .doc-end { break-before: avoid; }
 }
 @media print and (min-width: 171mm) {
   .rx-items li { padding-block: 3mm; }

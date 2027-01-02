@@ -4,11 +4,13 @@ import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, MapPin, Phone, Printer, X } from 'lucide-react';
 import './printDocument.css';
 
-export function PrintDocument({ children, kind, isRtl }) {
+export function PrintDocument({ children, kind, isRtl, reviewNotice }) {
     const { t } = useTranslation();
     const navigate = useNavigate();
     const popup = Boolean(window.opener);
+    const autoPrint = !reviewNotice;
     useEffect(() => {
+        if (!autoPrint) return;
         let cancelled = false;
         // Allow layout to request the bundled fonts before opening the dialog.
         const frame = requestAnimationFrame(async () => {
@@ -19,7 +21,7 @@ export function PrintDocument({ children, kind, isRtl }) {
             cancelled = true;
             cancelAnimationFrame(frame);
         };
-    }, []);
+    }, [autoPrint]);
 
     return (
         <main className={`print-light-surface dark:text-slate-900 print-preview print-${kind}`} dir={isRtl ? 'rtl' : 'ltr'}>
@@ -29,9 +31,10 @@ export function PrintDocument({ children, kind, isRtl }) {
                     {t(popup ? 'print_rx.close_window' : 'print_rx.back_to_patient')}
                 </button>
                 <button type="button" onClick={() => window.print()}>
-                    <Printer size={17} /> {t('print_rx.reprint')}
+                    <Printer size={17} /> {t(autoPrint ? 'print_rx.reprint' : 'print_rx.manual_print')}
                 </button>
             </div>
+            {reviewNotice && <div role="alert" className="print-review">{reviewNotice}</div>}
             <article className="print-paper">{children}</article>
         </main>
     );

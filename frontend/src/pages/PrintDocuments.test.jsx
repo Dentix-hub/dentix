@@ -56,6 +56,65 @@ describe('Printable clinic documents', () => {
         expect(window.print).toHaveBeenCalledTimes(2);
     });
 
+    it('shows incomplete prescription fields before manual printing and never invents them', async () => {
+        getPrescriptionPrint.mockResolvedValueOnce({ data: {
+            patient: { name: 'Patient' }, clinic: { doctor_name: ' ' },
+            prescription: { date: '2027-01-02T12:00:00', medications: '[{"name":"Example","dose":" "}]' },
+        } });
+        openPrint(<PrintRx />);
+        await screen.findByText('Example');
+        const warning = screen.getByRole('alert');
+        expect(warning).toHaveTextContent('print_rx.missing_doctor');
+        expect(warning).toHaveTextContent('print_rx.missing_dose');
+        expect(screen.getByRole('article')).not.toContainElement(warning);
+        expect(screen.queryByText('print_rx.default_doctor')).toBeNull();
+        await new Promise(resolve => requestAnimationFrame(resolve));
+        expect(window.print).not.toHaveBeenCalled();
+        fireEvent.click(screen.getByRole('button', { name: 'print_rx.manual_print' }));
+        expect(window.print).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+        ['Example A\nExample B', 'Example A\nExample B'],
+        ['["Example A"]', 'Example A'],
+        ['{"drug":"Example A","dose":"تعليمات أ"}', 'Example A'],
+    ])('renders legacy medication content verbatim for %s', async (medications, expected) => {
+        getPrescriptionPrint.mockResolvedValueOnce({ data: {
+            patient: { name: 'Patient' }, clinic: { doctor_name: 'Doctor' },
+            prescription: { date: '2027-01-02T12:00:00', medications },
+        } });
+        openPrint(<PrintRx />);
+        const item = await screen.findByRole('listitem');
+        expect(item.textContent).toContain(expected);
+        if (medications.includes('dose')) expect(item).toHaveTextContent('تعليمات أ');
+    });
+
+    it('does not print a partial or empty list when medication data is unreadable', async () => {
+        getPrescriptionPrint.mockResolvedValueOnce({ data: {
+            patient: { name: 'Patient' }, clinic: { doctor_name: 'Doctor' },
+            prescription: { date: '2027-01-02T12:00:00', medications: '[{"name":"Example A"},{}]' },
+        } });
+        openPrint(<PrintRx />);
+        expect(await screen.findByRole('alert')).toHaveTextContent('print_rx.error_load');
+        expect(screen.queryByRole('article')).toBeNull();
+        expect(window.print).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        [' ', '2027-01-02T12:00:00'],
+        ['Patient', null],
+        ['Patient', 'invalid date'],
+    ])('prevents printing with a missing patient or invalid date (%s, %s)', async (name, date) => {
+        getPrescriptionPrint.mockResolvedValueOnce({ data: {
+            patient: { name }, clinic: { doctor_name: 'Doctor' },
+            prescription: { date, medications: '[{"name":"Sample A","dose":"Example A"}]' },
+        } });
+        openPrint(<PrintRx />);
+        expect(await screen.findByRole('alert')).toHaveTextContent('print_rx.error_load');
+        expect(screen.queryByRole('article')).toBeNull();
+        expect(window.print).not.toHaveBeenCalled();
+    });
+
     it('prints the supplied credit and adjustments without summing displayed items or leaking fallback IDs', async () => {
         getPatientInvoice.mockResolvedValueOnce({ data: {
             clinic_name: 'Test Clinic', invoice_number: 'INV-100', currency: 'EGP',
