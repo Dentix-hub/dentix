@@ -166,3 +166,17 @@ def test_non_database_trace_is_preserved():
         "RuntimeError: retry later",
     )
     assert safe_error_details(*ordinary) == ordinary
+
+
+@pytest.mark.asyncio
+async def test_unhandled_database_failure_leaves_only_safe_request_state():
+    from fastapi import Request
+    from backend.main import unhandled_exception_handler
+
+    request = Request({"type": "http", "method": "POST", "path": "/test", "headers": []})
+    error = IntegrityError(None, None, ValueError(MARKER))
+    response = await unhandled_exception_handler(request, error)
+    assert response.status_code == 500
+    assert MARKER not in request.state.error_detail
+    assert MARKER not in request.state.stack_trace
+    assert MARKER.encode() not in response.body

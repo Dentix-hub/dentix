@@ -286,7 +286,7 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
 async def unhandled_exception_handler(request: Request, exc: Exception):
     message, formatted_trace = safe_exception_details(exc)
     logger.error("Unhandled server exception: %s", message, exc_info=True)
-    request.state.error_detail = str(exc)
+    request.state.error_detail = message
     request.state.stack_trace = formatted_trace
     return JSONResponse(
         status_code=500,
