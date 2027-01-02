@@ -2,6 +2,9 @@
 # DENTIX Current State Card
 Updated by the executor at the end of every task PR (max 10 lines changed). New Claude/Argon chats start from this file.
 
+- 2027-01-02 · Clinic restore now fills missing fields only for known older schema revisions, preserves Drive references and distinguishes omitted material categories from empty ones.
+- Restored an encrypted synthetic archive from main 3f88149a after upgrading to 20261230a001 on PostgreSQL 17.11. Verified both clinics' payments, next numbers, Drive image references and stock quantities. 36 unit/export and 25 PostgreSQL checks passed. Live recovery remains unverified.
+
 - 2027-01-02 · Database errors hide statement parameters on all five application engines. The request logger and Uvicorn suppress database exception details. Admin views and CSV export redact recognized historical database diagnostics without rewriting stored rows.
 - Unhandled exceptions now retain sanitized request state. After syncing #450, 75 targeted tests passed including 12 privacy regressions. Isolated PostgreSQL 15 driver-error checks passed on all five engines. No live deployment.
 

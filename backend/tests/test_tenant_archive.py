@@ -757,3 +757,107 @@ async def test_round5_issue3_restore_remaps_care_observation_reference_columns_r
 
     # Verification: reference_source_session_id was remapped to new_s1_id!
     assert restored_obs3.reference_source_session_id == new_s1_id
+
+
+def test_production_v1_archive_preserves_patient_and_payment(archive_args):
+    from backend.services.tenant_archive_adapters import adapt_archive_version
+    from backend.services.tenant_archive_registry import ARCHIVE_COLUMNS, validate_archive_sections
+
+    data = {name: [] for name in ARCHIVE_COLUMNS}
+    data['staff_references'] = []
+    data['patients'] = [dict.fromkeys(
+        'id name age phone email address medical_history notes created_at date_of_birth '
+        'date_of_birth_precision age_recorded_at is_deleted deleted_at tenant_id '
+        'assigned_doctor_id default_price_list_id'.split()
+    )]
+    data['patients'][0].update(id=11, tenant_id=7, name='Synthetic', is_deleted=False)
+    data['payments'] = [dict(id=12, tenant_id=7, patient_id=11, doctor_id=None,
+                             amount='125.25', date='2026-10-01', notes=None)]
+    archive = encode_archive({'data': data}, version=1, **{**archive_args, 'schema_revision': '8a9b0c1d2e3f'})
+    header, payload = decode_archive(archive, tenant_id=7, installation_id=archive_args['installation_id'],
+                                     keys={'current': archive_args['key']})
+    adapted = adapt_archive_version(payload, header['schema_revision'])
+    current = validate_archive_sections(adapted, tenant_id=7)
+    assert current['patients'][0]['version'] == 1
+    assert current['patients'][0]['clinic_file_number'] is None
+    assert current['payments'][0] == {
+        **data['payments'][0], 'is_voided': False, 'voided_at': None,
+        'voided_by_user_id': None, 'void_reason': None, 'payment_method': 'cash', 'receipt_number': None,
+    }
+    assert payload['data'] == data
+    with pytest.raises(ArchiveError):
+        validate_archive_sections(adapt_archive_version(payload, '20261230a001'), tenant_id=7)
+
+
+def test_production_archive_keeps_drive_metadata_and_rejects_missing_payment_fields():
+    from backend.services.tenant_archive_adapters import adapt_archive_version
+    from backend.services.tenant_archive_registry import ARCHIVE_COLUMNS, validate_archive_sections
+
+    data = {name: [] for name in ARCHIVE_COLUMNS}
+    data['staff_references'] = []
+    attachment = dict.fromkeys(ARCHIVE_COLUMNS['attachments'])
+    attachment.update(id=1, tenant_id=7, storage_provider='google_drive', drive_original_id='synthetic')
+    data['attachments'] = [attachment]
+    adapted = adapt_archive_version({'data': data}, '8a9b0c1d2e3f')
+    assert validate_archive_sections(adapted, tenant_id=7)['attachments'] == [attachment]
+    data['payments'] = [dict(id=12, tenant_id=7, patient_id=11, doctor_id=None, date='2026-10-01', notes=None)]
+    with pytest.raises(ArchiveError):
+        validate_archive_sections(adapt_archive_version({'data': data}, '8a9b0c1d2e3f'), tenant_id=7)
+
+
+def test_production_archive_inventory_and_lab_match_upgrade_defaults():
+    from backend.services.tenant_archive_adapters import adapt_archive_version
+
+    payload = {'data': {
+        'lab_orders': [{'id': 8}],
+        'material_sessions': [{'id': 9}],
+        'materials': [{'id': 1, 'packaging_ratio': 12}],
+        'batches': [{'id': 2, 'material_id': 1}],
+        'stock_items': [{'id': 3, 'batch_id': 2}],
+        'stock_movements': [
+            {'stock_item_id': 3, 'reason': 'PURCHASE', 'change_amount': amount}
+            for amount in (1.0, 12.0)
+        ],
+    }}
+    data = adapt_archive_version(payload, '8a9b0c1d2e3f')['data']
+    assert data['lab_orders'][0]['supplier_credit_amount'] == '0.00'
+    assert data['lab_orders'][0]['cancellation_settlement_policy'] is None
+    assert data['material_sessions'][0]['waste_quantity'] == '0'
+    assert data['material_sessions'][0]['opened_quantity'] is None
+    assert [m['is_legacy_unknown_ratio'] for m in data['stock_movements']] == [True, False]
+    assert all(m['unit_cost_snapshot'] is None and m['notes'] is None for m in data['stock_movements'])
+
+
+def test_old_archive_discloses_missing_categories_and_preserves_explicit_values():
+    from backend.services.tenant_archive_adapters import adapt_archive_version
+    from backend.services.tenant_archive_legacy import missing_legacy_sections
+
+    payload = {'data': {
+        'patients': [{'version': 3}],
+        'payments': [{'is_voided': True, 'void_reason': 'synthetic', 'receipt_number': 42}],
+        'stock_items': [{'id': 5, 'batch_id': 3, 'quantity': 1.25}],
+    }}
+    archive = adapt_archive_version(payload, '8a9b0c1d2e3f')
+    assert 'material_categories' in missing_legacy_sections(archive)
+    assert archive['data']['patients'][0]['version'] == 3
+    payment = archive['data']['payments'][0]
+    assert payment['is_voided'] is True and payment['void_reason'] == 'synthetic'
+    assert payment['receipt_number'] == 42
+    assert archive['data']['stock_items'][0]['quantity'] == '1.25'
+    payload['data']['material_categories'] = []
+    explicit = adapt_archive_version(payload, '8a9b0c1d2e3f')
+    assert 'material_categories' not in missing_legacy_sections(explicit)
+
+
+def test_archive_defaults_stop_at_each_column_introduction():
+    from backend.services.tenant_archive_adapters import adapt_archive_version
+
+    payload = {'data': {'patients': [{}], 'payments': [{}], 'material_sessions': [{}], 'lab_orders': [{}]}}
+    after_void = adapt_archive_version(payload, '20261226a002')['data']
+    assert after_void['payments'] == [{}] and after_void['patients'][0]['version'] == 1
+    after_version = adapt_archive_version(payload, '20261226a003')['data']
+    assert after_version['patients'] == [{}]
+    after_inventory = adapt_archive_version(payload, '20261226a005')['data']
+    assert after_inventory['material_sessions'] == [{}]
+    assert after_inventory['lab_orders'][0]['supplier_credit_amount'] == '0.00'
+    assert adapt_archive_version(payload, '20261226a006')['data']['lab_orders'] == [{}]
