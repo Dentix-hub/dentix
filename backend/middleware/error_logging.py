@@ -74,7 +74,19 @@ def _get_request_identity(request: Request) -> tuple[int | None, int | None]:
     return user_id, _coerce_optional_int(payload.get("tenant_id"))
 
 
-from backend.core.logging_sanitizer import sanitize_text, sanitize_stack_trace
+from backend.core.logging_sanitizer import (
+    DATABASE_ERROR, safe_error_details, safe_exception_details, sanitize_text,
+)
+
+
+def _exception_details(exc: Exception) -> tuple[str, str]:
+    message, trace = safe_exception_details(exc)
+    if message == DATABASE_ERROR:
+        trace_id = get_trace_id()
+        if trace_id and _SAFE_TRACE_ID_PATTERN.fullmatch(trace_id):
+            message += f"; trace_id={trace_id}"
+    return message, trace
+
 
 async def _persist_system_error(
     *,
@@ -85,8 +97,9 @@ async def _persist_system_error(
     tenant_id: int | None,
     level: ErrorLevel = ErrorLevel.ERROR,
 ) -> None:
-    sanitized_msg = sanitize_text(error_msg, max_length=4000) or "Unknown error"
-    sanitized_trace = sanitize_stack_trace(stack_trace, max_length=12000) or ""
+    sanitized_msg, sanitized_trace = safe_error_details(error_msg, stack_trace)
+    sanitized_msg = sanitized_msg or "Unknown error"
+    sanitized_trace = sanitized_trace or ""
     if level == ErrorLevel.ERROR and not sanitized_trace.strip():
         sanitized_trace = "no traceback available"
     # Query strings can carry patient search terms or other sensitive input.
@@ -125,7 +138,7 @@ async def _persist_with_timeout(**kwargs) -> None:
     except Exception as persist_exc:
         logger.critical(
             "Failed to persist system error: %s; pool=%s",
-            sanitize_text(str(persist_exc), max_length=1000),
+            sanitize_text(persist_exc, max_length=1000),
             get_async_pool_status(),
         )
 
@@ -256,8 +269,7 @@ class ErrorLoggingMiddleware:
             await self.app(scope, receive, send_wrapper)
         except Exception as exc:
             request = Request(scope)
-            error_msg = sanitize_text(str(exc), max_length=4000) or "Unknown error"
-            stack_trace = sanitize_stack_trace(traceback.format_exc(), max_length=12000) or ""
+            error_msg, stack_trace = _exception_details(exc)
             user_id, tenant_id = _get_request_identity(request)
 
             # stdout remains available even when the database pool is exhausted.
@@ -287,7 +299,7 @@ class ErrorLoggingMiddleware:
             except Exception as alert_exc:
                 logger.critical(
                     "Operational alert dispatch failed: %s",
-                    sanitize_text(str(alert_exc), max_length=500),
+                    sanitize_text(alert_exc, max_length=500),
                 )
 
             raise
@@ -299,8 +311,7 @@ class ErrorLoggingMiddleware:
         try:
             response = await call_next(request)
         except Exception as exc:
-            error_msg = sanitize_text(str(exc), max_length=4000) or "Unknown error"
-            stack_trace = sanitize_stack_trace(traceback.format_exc(), max_length=12000) or ""
+            error_msg, stack_trace = _exception_details(exc)
             user_id, tenant_id = _get_request_identity(request)
 
             # stdout remains available even when the database pool is exhausted.
@@ -330,7 +341,7 @@ class ErrorLoggingMiddleware:
             except Exception as alert_exc:
                 logger.critical(
                     "Operational alert dispatch failed: %s",
-                    sanitize_text(str(alert_exc), max_length=500),
+                    sanitize_text(alert_exc, max_length=500),
                 )
 
             raise

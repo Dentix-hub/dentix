@@ -12,7 +12,7 @@ from backend.core.limiter import limiter
 router = APIRouter()
 
 
-from backend.core.logging_sanitizer import sanitize_text, sanitize_stack_trace
+from backend.core.logging_sanitizer import safe_error_details, sanitize_text
 
 # --- Public Endpoint for Frontend Errors ---
 @router.post("", response_model=StandardResponse[schemas.SystemError])
@@ -26,8 +26,9 @@ async def log_frontend_error(
     We capture IP/UserAgent from request and sanitize all content.
     """
     error_data = error.model_dump()
-    error_data["message"] = sanitize_text(error_data.get("message"), max_length=4000) or "Frontend Error"
-    error_data["stack_trace"] = sanitize_stack_trace(error_data.get("stack_trace"), max_length=12000)
+    message, trace = safe_error_details(error.message, error.stack_trace)
+    error_data["message"] = message or "Frontend Error"
+    error_data["stack_trace"] = trace
     error_data["path"] = sanitize_text(error_data.get("path"), max_length=2048)
 
     error_data.update(

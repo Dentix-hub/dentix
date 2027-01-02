@@ -75,6 +75,7 @@ else:
 
 backup_engine = create_async_engine(
     ASYNC_DATABASE_URL,
+    hide_parameters=True,
     execution_options={"isolation_level": "AUTOCOMMIT"},
     connect_args=connect_args,
     **backup_pool_args

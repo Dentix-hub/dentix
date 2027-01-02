@@ -247,7 +247,7 @@ import traceback
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from backend.core.logging_sanitizer import sanitize_text, sanitize_dict
+from backend.core.logging_sanitizer import safe_exception_details, sanitize_text, sanitize_dict
 from backend.core.logging import get_trace_id
 
 @app.exception_handler(HTTPException)
@@ -284,9 +284,9 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
 
 @app.exception_handler(Exception)
 async def unhandled_exception_handler(request: Request, exc: Exception):
-    formatted_trace = traceback.format_exc()
-    logger.error("Unhandled server exception: %s", sanitize_text(str(exc)), exc_info=True)
-    request.state.error_detail = str(exc)
+    message, formatted_trace = safe_exception_details(exc)
+    logger.error("Unhandled server exception: %s", message, exc_info=True)
+    request.state.error_detail = message
     request.state.stack_trace = formatted_trace
     return JSONResponse(
         status_code=500,

@@ -270,6 +270,7 @@ def rebind_session_tenant(session: AsyncSession, tenant_id: int | None) -> bool:
 
 async_engine = create_async_engine(
     ASYNC_DATABASE_URL,
+    hide_parameters=True,
     pool_pre_ping=_pre_ping,
     echo=False,
     connect_args=connect_args_async,
@@ -297,6 +298,7 @@ if SYSTEM_ASYNC_DATABASE_URL:
     _system_pre_ping = _get_bool_setting("DB_POOL_PRE_PING", not is_system_supabase_pooler)
     system_async_engine = create_async_engine(
         SYSTEM_ASYNC_DATABASE_URL,
+        hide_parameters=True,
         pool_pre_ping=_system_pre_ping,
         echo=False,
         connect_args=system_connect_args_async,
@@ -305,6 +307,7 @@ if SYSTEM_ASYNC_DATABASE_URL:
     if SYSTEM_SYNC_DATABASE_URL:
         system_engine = create_engine(
             SYSTEM_SYNC_DATABASE_URL,
+            hide_parameters=True,
             pool_pre_ping=_system_pre_ping,
             echo=False,
             connect_args=system_connect_args_sync,
@@ -666,6 +669,7 @@ async def verify_system_database_role() -> None:
 # by normal synchronous call sites without SQLAlchemy's greenlet bridge.
 engine = create_engine(
     SQLALCHEMY_DATABASE_URL,
+    hide_parameters=True,
     pool_pre_ping=_pre_ping,
     echo=False,
     connect_args=connect_args,

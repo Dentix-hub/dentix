@@ -30,9 +30,8 @@ from backend.core.response import (
     StandardResponse,
 )
 from ..utils.audit_logger import log_admin_action
-import traceback
 from backend.models.system import SystemError, ErrorLevel, ErrorSource
-from backend.core.logging_sanitizer import sanitize_text, sanitize_stack_trace
+from backend.core.logging_sanitizer import safe_error_details, safe_exception_details, sanitize_text
 from backend.crud.appointment import AppointmentConflictError, PastAppointmentError
 from backend.services.tenant_time_service import get_tenant_timezone
 from backend.utils.tenant_time import (
@@ -126,11 +125,12 @@ async def create_appointment(
         raise HTTPException(status_code=400, detail=str(e)) from e
     except Exception as e:
         await db.rollback()
+        message, trace = safe_exception_details(e)
         error_log = SystemError(
             level=ErrorLevel.ERROR,
             source=ErrorSource.BACKEND,
-            message=sanitize_text(f"Appointment POST Error: {str(e)}", max_length=4000) or "Appointment Error",
-            stack_trace=sanitize_stack_trace(traceback.format_exc(), max_length=12000),
+            message=sanitize_text(f"Appointment POST Error: {message}"),
+            stack_trace=trace,
             path=sanitize_text(str(request.url.path), max_length=2048),
             method="POST",
             user_id=current_user.id,
@@ -138,7 +138,7 @@ async def create_appointment(
         )
         db.add(error_log)
         await db.commit()
-        logger.error("Appointment Creation Failed: %s", sanitize_text(str(e)))
+        logger.error("Appointment Creation Failed: %s", message)
         raise HTTPException(status_code=500, detail="Failed to create appointment")
 
 
@@ -239,11 +239,12 @@ async def read_appointments(
     except HTTPException:
         raise
     except Exception as e:
+        message, trace = safe_exception_details(e)
         error_log = SystemError(
             level=ErrorLevel.ERROR,
             source=ErrorSource.BACKEND,
-            message=sanitize_text(f"Appointment GET Error: {str(e)}", max_length=4000) or "Appointment Error",
-            stack_trace=sanitize_stack_trace(traceback.format_exc(), max_length=12000),
+            message=sanitize_text(f"Appointment GET Error: {message}"),
+            stack_trace=trace,
             path=sanitize_text(str(request.url.path), max_length=2048),
             method="GET",
             user_id=current_user.id,
@@ -251,7 +252,7 @@ async def read_appointments(
         )
         db.add(error_log)
         await db.commit()
-        logger.error("Appointment Fetch Failed: %s", sanitize_text(str(e)))
+        logger.error("Appointment Fetch Failed: %s", message)
         raise HTTPException(status_code=500, detail="Failed to fetch appointments")
 
 
@@ -325,20 +326,22 @@ async def get_debug_errors(
     stmt = select(SystemError).order_by(SystemError.created_at.desc()).limit(10)
     result = await db.execute(stmt)
     errors = result.scalars().all()
+
+    def debug_error(e):
+        message, trace = safe_error_details(e.message, e.stack_trace)
+        return {
+            "id": e.id,
+            "message": message,
+            "stack_trace": trace,
+            "created_at": e.created_at.isoformat() if e.created_at else None,
+            "path": e.path,
+            "method": e.method,
+        }
+
     return success_response(data={
         "environment": os.getenv("ENVIRONMENT", "development"),
         "timestamp": datetime.now(timezone.utc).isoformat(),
-        "errors": [
-            {
-                "id": e.id,
-                "message": e.message,
-                "stack_trace": e.stack_trace,
-                "created_at": e.created_at.isoformat() if e.created_at else None,
-                "path": e.path,
-                "method": e.method
-            }
-            for e in errors
-        ]
+        "errors": [debug_error(e) for e in errors],
     })
 
 
@@ -421,14 +424,15 @@ async def update_appointment(
         )
     except Exception as e:
         await db.rollback()
-        logger.error("Appointment Update Failed: %s", sanitize_text(str(e)))
+        message, trace = safe_exception_details(e)
+        logger.error("Appointment Update Failed: %s", message)
 
         try:
             error_log = SystemError(
                 level=ErrorLevel.ERROR,
                 source=ErrorSource.BACKEND,
-                message=sanitize_text(f"Appointment PUT Error: {str(e)}", max_length=4000) or "Appointment Error",
-                stack_trace=sanitize_stack_trace(traceback.format_exc(), max_length=12000),
+                message=sanitize_text(f"Appointment PUT Error: {message}"),
+                stack_trace=trace,
                 path=sanitize_text(str(request.url.path), max_length=2048),
                 method="PUT",
                 user_id=current_user.id,
@@ -438,7 +442,7 @@ async def update_appointment(
             await db.commit()
         except Exception as log_e:
             await db.rollback()
-            logger.error("Failed to log error to DB: %s", sanitize_text(str(log_e)))
+            logger.error("Failed to log error to DB: %s", sanitize_text(log_e))
 
         raise HTTPException(status_code=500, detail="Failed to update appointment")
 

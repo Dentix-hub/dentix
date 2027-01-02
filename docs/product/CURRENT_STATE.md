@@ -2,6 +2,9 @@
 # DENTIX Current State Card
 Updated by the executor at the end of every task PR (max 10 lines changed). New Claude/Argon chats start from this file.
 
+- 2027-01-02 · Database errors hide statement parameters on all five application engines. The request logger and Uvicorn suppress database exception details. Admin views and CSV export redact recognized historical database diagnostics without rewriting stored rows.
+- Unhandled exceptions now retain sanitized request state. After syncing #450, 75 targeted tests passed including 12 privacy regressions. Isolated PostgreSQL 15 driver-error checks passed on all five engines. No live deployment.
+
 - 2027-01-02 · Prescription and invoice previews use shared AR/EN letterheads, mobile layouts and paginated printing. The server still supplies all prescription details and invoice amounts.
 - Blue prescription letterheads now pair doses with numbered medications and keep the sign-off with the last item. A missing dose or doctor name pauses automatic printing for manual review. Unreadable lists, missing patient names and invalid dates cannot print a prescription.
 - Local Chromium checks covered 12 synthetic AR/EN A4/A5 PDFs across 32 pages. All 18 invoice pages remained visually identical. Physical printing and staging deployment remain unverified.

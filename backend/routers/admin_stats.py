@@ -15,6 +15,7 @@ from datetime import datetime, timezone, timedelta
 
 from backend import models, schemas
 from backend.database import get_async_db
+from backend.core.logging_sanitizer import safe_error_details
 from backend.core.permissions import require_super_admin
 from backend.services.cache_service import cached
 
@@ -148,11 +149,12 @@ async def _get_admin_stats_logic(db: AsyncSession):
     stmt = select(models.SystemError).order_by(models.SystemError.created_at.desc()).limit(5)
     recent_errors = (await db.execute(stmt)).scalars().all()
     for e in recent_errors:
+        message, _ = safe_error_details(e.message, e.stack_trace)
         activity_feed.append({
             "id": e.id,
             "type": "error",
             "title": f"خطأ في النظام: {e.level}",
-            "description": e.message[:100] + "..." if len(e.message) > 100 else e.message,
+            "description": message[:100] + "..." if len(message) > 100 else message,
             "timestamp": e.created_at,
             "status": "error",
             "link": "/admin/system/logs"
