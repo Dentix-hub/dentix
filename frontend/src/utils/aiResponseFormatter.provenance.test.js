@@ -239,3 +239,58 @@ describe('T032 real-shaped read formatter contracts', () => {
         });
     });
 });
+
+describe('Chat bodies and standalone text', () => {
+    it('keeps metadata available without reading it aloud or printing it inline', () => {
+        const reply = formatAIResponse({
+            success: true, tool: 'get_users_list', data: {
+                message: 'Team', users: [{ full_name: 'Sample', role: 'doctor' }],
+                provenance: { source: 'user_repository:tenant_rows', policy: 'SYSTEM_CONFIG' },
+            },
+        }, 'en');
+        expect(reply.body).toContain('Sample');
+        expect(reply.body).not.toMatch(/user_repository|SYSTEM_CONFIG/);
+        expect(reply.provenance.policy).toBe('SYSTEM_CONFIG');
+        expect(reply.content).toContain('Source: user_repository:tenant_rows');
+    });
+
+    it('keeps zero, redacted, and missing entries separate without using a rounded summary', () => {
+        const reply = formatAIResponse({
+            success: true, tool: 'get_patients_with_balance', data: {
+                message: '💳 المرضى المدينين: 22 مريض\nBlocked 999',
+                patients: [{ name: 'First', balance: 999 }, { name: 'Second', balance: 999 }],
+                display: {
+                    total_outstanding: { state: 'zero', value: '0.00' },
+                    balances: [{ state: 'permission_redacted', value: null }, null],
+                },
+            },
+        }, 'en');
+        expect(reply.body).toContain('22');
+        expect(reply.body).toContain('0.00 (zero)');
+        expect(reply.body).toContain('Permission-redacted');
+        expect(reply.body).toContain('Missing');
+        expect(reply.body).not.toContain('999');
+    });
+
+    it('never pairs a blocked debtor result with a raw list', () => {
+        const reply = formatAIResponse({
+            success: true, tool: 'get_patients_with_balance', data: {
+                message: 'Blocked 999', patients: [{ name: 'Blocked', balance: 999 }],
+                provenance: { status: 'permission_redacted' },
+            },
+        }, 'en');
+        expect(reply.body).toBe('Permission-redacted');
+        expect(reply.balanceList).toBeUndefined();
+        expect(reply.content).not.toContain('999');
+    });
+});
+
+it('retains the exact amount once in the financial reply and keeps a distinct status', () => {
+    const data = {
+        success: true, tool: 'get_financial_record',
+        data: { message: 'Test', remaining: '123.45', status: 'متبقي 123.45 جنيه' },
+    };
+    expect(formatAIResponse(data).body.match(/123\.45/g)).toHaveLength(1);
+    data.data.status = 'تمت المراجعة';
+    expect(formatAIResponse(data).body).toContain(data.data.status);
+});

@@ -38,6 +38,7 @@ import {
 } from '@/api';
 import { useVoiceInput } from '@/hooks/useVoiceInput';
 import { useTextToSpeech } from '@/hooks/useTextToSpeech';
+import AssistantReply from './AssistantReply';
 import { formatAIResponse } from '@/utils/aiResponseFormatter';
 import { useTranslation } from 'react-i18next';
 import { useTenantStore } from '@/store/tenant.store';
@@ -190,6 +191,14 @@ function conversationMatchesScope(detail, context) {
     if (detail.kind !== context.kind) return false;
     if (context.kind === 'general') return detail.patient_id == null;
     return Number(detail.patient_id) === Number(context.patientId);
+}
+
+function MessageText({ text }) {
+    return (
+        <div className="text-sm whitespace-pre-wrap leading-relaxed">
+            {text.split('**').map((part, i) => i % 2 === 1 ? <strong key={i}>{part}</strong> : part)}
+        </div>
+    );
 }
 
 function messagesFromDetail(detail) {
@@ -561,6 +570,7 @@ export default function AIChat() {
     const [selectedConversationId, setSelectedConversationId] = useState(null);
     const [conversationList, setConversationList] = useState([]);
     const messagesEndRef = useRef(null);
+    const lastReadRef = useRef(null);
     const inputRef = useRef(null);
     const panelRef = useRef(null);
     const floatingLauncherRef = useRef(null);
@@ -958,7 +968,7 @@ export default function AIChat() {
             };
             setMessages(prev => [...prev, assistantMessage]);
             if (ttsEnabled && assistantMessage.content) {
-                speakText(assistantMessage.content);
+                speakText(assistantMessage.body ?? assistantMessage.content);
             }
             if (incomingDraft) {
                 draftGenRef.current += 1;
@@ -1633,8 +1643,12 @@ export default function AIChat() {
             setInput(transcript);
         }
     }, [transcript, isListening, isOpen, isScopeBlocked]);
-    // Auto-scroll to bottom
+    // Keep the summary in view when a read result is taller than the log.
     useEffect(() => {
+        if (!activeDraft && messages.at(-1)?.body) {
+            lastReadRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+            return;
+        }
         messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
     }, [messages, activeDraft]);
     // Focus moves into the panel on open, and back to the launcher that
@@ -1862,11 +1876,11 @@ export default function AIChat() {
                     data-history-ready={historyReady ? 'true' : 'false'}
                     data-dir={uiDir}
                     tabIndex={-1}
-                    className="fixed bottom-[max(6rem,env(safe-area-inset-bottom))] z-50 w-96 max-w-[calc(100vw-3rem)] h-[500px] max-h-[70vh] bg-surface-elevated rounded-overlay shadow-high border border-border flex flex-col overflow-hidden end-6"
+                    className="fixed bottom-[max(6rem,env(safe-area-inset-bottom))] z-50 w-96 max-w-[calc(100vw-3rem)] h-[min(46rem,calc(100dvh-7rem))] max-h-[70vh] max-sm:max-h-[calc(100dvh-7rem)] max-sm:max-w-[calc(100vw-1.5rem)] max-sm:end-3 bg-surface-elevated rounded-overlay shadow-high border border-border flex flex-col overflow-hidden end-6"
                 >
                     {/* Header */}
-                    <div className="bg-surface border-b border-border px-4 py-3 flex items-center gap-3">
-                        <div className="bg-primary/10 text-primary-700 dark:text-primary-300 rounded-control w-9 h-9 flex items-center justify-center shrink-0">
+                    <div className="bg-surface border-b border-border px-3 py-2 flex items-center gap-2">
+                        <div className="bg-primary/10 text-primary-700 dark:text-primary-300 rounded-control w-9 h-9 flex items-center justify-center shrink-0 max-[340px]:hidden">
                             <Bot size={18} aria-hidden="true" />
                         </div>
                         <div className="flex-1 min-w-0">
@@ -1922,14 +1936,14 @@ export default function AIChat() {
                                 : t('ai_chat.context_general')}
                         </span>
                         <label className="flex min-w-0 flex-1 items-center gap-1 text-text-secondary">
-                            <span className="shrink-0">{t('ai_chat.patient_switch_label')}</span>
+                            <span className="sr-only">{t('ai_chat.patient_switch_label')}</span>
                             <select
                                 ref={patientSwitchRef}
                                 data-testid="assistant-patient-switch"
                                 aria-label={t('ai_chat.patient_switch_label')}
                                 value={context.kind === 'patient' ? String(context.patientId) : ''}
                                 onChange={handleSwitchToPatient}
-                                className="min-w-0 flex-1 rounded-control border border-border bg-surface px-2 py-1 text-xs text-text-primary"
+                                className="min-h-8 min-w-0 flex-1 rounded-control border border-border bg-surface px-2 py-1 text-xs text-text-primary"
                             >
                                 <option value="">{t('ai_chat.no_patient')}</option>
                                 {patients.map((patient) => (
@@ -1937,14 +1951,14 @@ export default function AIChat() {
                                 ))}
                             </select>
                         </label>
-                        <button
+                        {context.kind === 'patient' && <button
                             type="button"
                             data-testid="assistant-context-general"
                             onClick={handleSwitchToGeneral}
                             className="rounded-control border border-border bg-surface px-2 py-1 font-medium text-text-secondary hover:bg-surface-hover hover:text-text-primary transition-colors"
                         >
                             {t('ai_chat.context_general')}
-                        </button>
+                        </button>}
                     </div>
                     {/* Bounded, scoped history picker. Opening any entry is
                         revalidated against the server detail endpoint. */}
@@ -1957,7 +1971,7 @@ export default function AIChat() {
                                     aria-label={t('ai_chat.conversation_history')}
                                     value={selectedConversationId || '__new__'}
                                     onChange={handleSelectConversation}
-                                    className="min-w-0 flex-1 rounded-control border border-border bg-surface px-2 py-1 text-xs text-text-primary"
+                                    className="min-h-8 min-w-0 flex-1 rounded-control border border-border bg-surface px-2 py-1 text-xs text-text-primary"
                                 >
                                     {conversationList.slice(0, 50).map((item) => (
                                         <option key={item.id} value={item.id}>
@@ -2004,41 +2018,41 @@ export default function AIChat() {
                         </div>
                     )}
                     {/* Quick Actions */}
-                    <div className="px-3 py-2 border-b border-border bg-surface flex gap-1.5 overflow-x-auto">
+                    <div className="px-2 py-1 border-b border-border bg-surface flex gap-1 overflow-x-auto">
                         <button
                             type="button"
                             disabled={inputDisabled || scopeBlocked}
                             onClick={() => handleQuickAction(t('ai_chat.quick_actions.appointments'), t('ai_chat.quick_queries.appointments'))}
-                            className="flex items-center gap-1.5 px-2.5 py-1.5 bg-surface-subtle border border-border text-text-secondary rounded-control text-xs font-medium whitespace-nowrap hover:bg-surface-hover hover:text-text-primary transition-colors duration-fast disabled:opacity-50"
+                            className="flex min-h-9 flex-1 items-center justify-center gap-1 px-1.5 py-1.5 bg-surface-subtle border border-border text-text-secondary rounded-control text-xs font-medium whitespace-nowrap hover:bg-surface-hover hover:text-text-primary transition-colors duration-fast disabled:opacity-50"
                         >
-                            <Calendar size={12} aria-hidden="true" />
+                            <Calendar size={13} className="max-[380px]:hidden" aria-hidden="true" />
                             <span>{t('ai_chat.quick_actions.appointments')}</span>
                         </button>
                         <button
                             type="button"
                             disabled={inputDisabled || scopeBlocked}
                             onClick={() => handleQuickAction(t('ai_chat.quick_actions.debtors'), t('ai_chat.quick_queries.debtors'))}
-                            className="flex items-center gap-1.5 px-2.5 py-1.5 bg-surface-subtle border border-border text-text-secondary rounded-control text-xs font-medium whitespace-nowrap hover:bg-surface-hover hover:text-text-primary transition-colors duration-fast disabled:opacity-50"
+                            className="flex min-h-9 flex-1 items-center justify-center gap-1 px-1.5 py-1.5 bg-surface-subtle border border-border text-text-secondary rounded-control text-xs font-medium whitespace-nowrap hover:bg-surface-hover hover:text-text-primary transition-colors duration-fast disabled:opacity-50"
                         >
-                            <DollarSign size={12} aria-hidden="true" />
+                            <DollarSign size={13} className="max-[380px]:hidden" aria-hidden="true" />
                             <span>{t('ai_chat.quick_actions.debtors')}</span>
                         </button>
                         <button
                             type="button"
                             disabled={inputDisabled || scopeBlocked}
                             onClick={() => handleQuickAction(t('ai_chat.quick_actions.staff'), t('ai_chat.quick_queries.staff'))}
-                            className="flex items-center gap-1.5 px-2.5 py-1.5 bg-surface-subtle border border-border text-text-secondary rounded-control text-xs font-medium whitespace-nowrap hover:bg-surface-hover hover:text-text-primary transition-colors duration-fast disabled:opacity-50"
+                            className="flex min-h-9 flex-1 items-center justify-center gap-1 px-1.5 py-1.5 bg-surface-subtle border border-border text-text-secondary rounded-control text-xs font-medium whitespace-nowrap hover:bg-surface-hover hover:text-text-primary transition-colors duration-fast disabled:opacity-50"
                         >
-                            <Users size={12} aria-hidden="true" />
+                            <Users size={13} className="max-[380px]:hidden" aria-hidden="true" />
                             <span>{t('ai_chat.quick_actions.staff')}</span>
                         </button>
                         <button
                             type="button"
                             disabled={inputDisabled || scopeBlocked}
                             onClick={() => handleQuickAction(t('ai_chat.quick_actions.clinic'), t('ai_chat.quick_queries.clinic'))}
-                            className="flex items-center gap-1.5 px-2.5 py-1.5 bg-surface-subtle border border-border text-text-secondary rounded-control text-xs font-medium whitespace-nowrap hover:bg-surface-hover hover:text-text-primary transition-colors duration-fast disabled:opacity-50"
+                            className="flex min-h-9 flex-1 items-center justify-center gap-1 px-1.5 py-1.5 bg-surface-subtle border border-border text-text-secondary rounded-control text-xs font-medium whitespace-nowrap hover:bg-surface-hover hover:text-text-primary transition-colors duration-fast disabled:opacity-50"
                         >
-                            <Building2 size={12} aria-hidden="true" />
+                            <Building2 size={13} className="max-[380px]:hidden" aria-hidden="true" />
                             <span>{t('ai_chat.quick_actions.clinic')}</span>
                         </button>
                         {/* Medical Scribe Mode Toggle (requires browser speech recognition) */}
@@ -2046,7 +2060,7 @@ export default function AIChat() {
                             <button
                                 type="button"
                                 onClick={() => setScribeMode(!scribeMode)}
-                                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-control border text-xs font-medium whitespace-nowrap transition-colors duration-fast ${scribeMode
+                                className={`flex min-h-9 flex-1 items-center justify-center gap-1 px-1.5 py-1.5 rounded-control border text-xs font-medium whitespace-nowrap transition-colors duration-fast ${scribeMode
                                     ? 'border-red-700 bg-red-700 text-white'
                                     : 'border-border bg-surface-subtle text-text-secondary hover:bg-surface-hover hover:text-text-primary'
                                     }`}
@@ -2054,7 +2068,7 @@ export default function AIChat() {
                                 aria-pressed={scribeMode ? 'true' : 'false'}
                                 title={t('ai_chat.scribe_mode.tooltip')}
                             >
-                                <FileEdit size={12} aria-hidden="true" />
+                                <FileEdit size={13} className="max-[380px]:hidden" aria-hidden="true" />
                                 <span>{scribeMode ? t('ai_chat.scribe_mode.button_active') : t('ai_chat.scribe_mode.button_inactive')}</span>
                             </button>
                         )}
@@ -2078,61 +2092,19 @@ export default function AIChat() {
                         aria-live="polite"
                         aria-label={t('ai_chat.messages_label', { defaultValue: 'Assistant messages' })}
                         data-testid="assistant-message-log"
-                        className="flex-1 overflow-y-auto p-4 space-y-3 bg-background"
+                        className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3 space-y-3 bg-background"
                     >
                         {visibleMessages.map((msg, idx) => (
-                            <div key={idx} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-                                <div className={`max-w-[85%] ${msg.role === 'user'
-                                    ? 'bg-primary-700 text-white rounded-card rounded-be-sm'
-                                    : `${getMessageStyle(msg.type)} border rounded-card rounded-bs-sm`
-                                    } p-3`}>
-                                    {msg.role === 'assistant' && (
-                                        <div className="flex items-center gap-1.5 mb-1.5 text-primary-700 dark:text-primary-300">
-                                            <Bot size={14} aria-hidden="true" />
-                                            <span className="text-xs font-semibold">{t('ai_chat.chat.assistant_label')}</span>
-                                        </div>
-                                    )}
-                                    <div className={`text-sm whitespace-pre-wrap leading-relaxed ${msg.role === 'user' ? '' : 'text-text-primary'}`}>
-                                        {msg.content.split('**').map((part, i) =>
-                                            i % 2 === 1 ? <strong key={i}>{part}</strong> : part
-                                        )}
-                                    </div>
-                                    {/* T032: server-owned source provenance for read results */}
-                                    {msg.provenance && (
-                                        <div
-                                            data-testid="ai-read-provenance"
-                                            dir="auto"
-                                            className="mt-2 pt-2 border-t border-border text-[11px] text-text-muted space-y-0.5 tabular-nums"
-                                        >
-                                            {msg.provenance.source && (
-                                                <div>{t('ai_chat.provenance.source')}: {msg.provenance.source}</div>
-                                            )}
-                                            {msg.provenance.period && (
-                                                <div>{t('ai_chat.provenance.period')}: {typeof msg.provenance.period === 'string'
-                                                    ? msg.provenance.period
-                                                    : Object.values(msg.provenance.period).filter(Boolean).join(' / ')}</div>
-                                            )}
-                                            {msg.provenance.policy && (
-                                                <div>{t('ai_chat.provenance.policy')}: {msg.provenance.policy}</div>
-                                            )}
-                                            {msg.provenance.retrievedAt && (
-                                                <div>{t('ai_chat.provenance.retrieved_at')}: {msg.provenance.retrievedAt}</div>
-                                            )}
-                                            {(msg.provenance.missing?.length > 0 || msg.provenance.redacted?.length > 0 || msg.provenance.unavailable?.length > 0) && (
-                                                <div className="flex flex-wrap gap-2">
-                                                    {msg.provenance.missing?.length > 0 && (
-                                                        <span>{t('ai_chat.provenance.missing')}: {msg.provenance.missing.join(', ')}</span>
-                                                    )}
-                                                    {msg.provenance.redacted?.length > 0 && (
-                                                        <span>{t('ai_chat.provenance.redacted')}: {msg.provenance.redacted.join(', ')}</span>
-                                                    )}
-                                                    {msg.provenance.unavailable?.length > 0 && (
-                                                        <span>{t('ai_chat.provenance.unavailable')}: {msg.provenance.unavailable.join(', ')}</span>
-                                                    )}
-                                                </div>
-                                            )}
-                                        </div>
-                                    )}
+                            <div key={idx} ref={idx === visibleMessages.length - 1 ? lastReadRef : null} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+                                <div className={`min-w-0 ${msg.role === 'user'
+                                    ? 'max-w-[85%] bg-primary-700 text-white rounded-card rounded-be-sm'
+                                    : `${msg.balanceList ? 'w-full' : 'max-w-full text-text-primary'} ${getMessageStyle(msg.type)} border rounded-card rounded-bs-sm`
+                                    } p-3 [overflow-wrap:anywhere]`}>
+                                    {msg.role === 'assistant' ? (
+                                        <AssistantReply message={msg}>
+                                            <MessageText text={msg.body ?? msg.content} />
+                                        </AssistantReply>
+                                    ) : <MessageText text={msg.content} />}
                                     {/* Smart Suggestions */}
                                     {msg.suggestions && msg.suggestions.length > 0 && (
                                         <div className="mt-2.5 pt-2 border-t border-border flex flex-wrap gap-1.5">

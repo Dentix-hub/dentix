@@ -25,6 +25,8 @@ const READ_LABELS = {
         ambiguous: 'يحتاج تحديد',
         zero: 'صفر',
         currency: 'جنيه',
+        outstanding: 'إجمالي المستحق',
+        debtors: 'المرضى المدينون',
         needsSelection: 'لم يتم تحديد مريض واحد؛ لا يوجد ملخص مؤكد.',
         notReport: 'تحليل أولي من الإملاء؛ ليس تقريراً سريرياً معتمداً.',
     },
@@ -41,12 +43,14 @@ const READ_LABELS = {
         ambiguous: 'Needs selection',
         zero: 'zero',
         currency: 'EGP',
+        outstanding: 'Total outstanding',
+        debtors: 'Patients with a balance',
         needsSelection: 'No single patient selected; there is no confirmed summary.',
         notReport: 'Draft dictation analysis only; not a verified clinical report.',
     },
 };
 
-const normalizeLocale = (locale) => (locale === 'en' ? 'en' : 'ar');
+const normalizeLocale = (locale) => (String(locale).toLowerCase().startsWith('en') ? 'en' : 'ar');
 
 const labelsFor = (locale) => READ_LABELS[normalizeLocale(locale)];
 
@@ -130,7 +134,7 @@ const provenanceToStructured = (prov) => {
         policy: prov.policy || null,
         period: prov.period || null,
         retrievedAt: prov.retrieved_at || null,
-        status: prov.status || null,
+        status: prov.status || (prov.unavailable ? 'unavailable' : null),
         sourceRefs: Array.isArray(prov.source_refs) ? prov.source_refs : [],
         missing: Array.isArray(prov.missing_fields) ? prov.missing_fields : [],
         redacted: Array.isArray(prov.redacted_fields) ? prov.redacted_fields : [],
@@ -166,7 +170,9 @@ const withProvenance = (content, data, freshness, locale = 'ar') => {
 
 const finalizeRead = (message, data, freshness, locale) => {
     const { content, provenance } = withProvenance(message.content, data, freshness, locale);
-    return { ...message, content, provenance };
+    // Keep the self-contained text for plain-text consumers. The chat and
+    // speech surfaces use the body and never append raw source metadata.
+    return { ...message, body: message.content, content, provenance };
 };
 
 const isReadTool = (tool) => [
@@ -350,10 +356,14 @@ export const formatAIResponse = (data, locale = 'ar') => {
         const invoiced = formatReadValue(display.total_invoiced ?? result.total_invoiced, locale);
         const paid = formatReadValue(display.total_paid ?? result.total_paid, locale);
         const remaining = formatReadValue(display.remaining ?? result.remaining, locale);
+        // A standard positive status repeats the balance verbatim, sometimes
+        // using a rounded legacy value. Keep independent status messages.
+        const status = /^متبقي [\d,.]+ جنيه$/u.test(result.status)
+            ? '' : `\n\n📌 الحالة: ${result.status ?? labels.unknown}`;
         const remainingOk = display.remaining?.state === 'ok' || toExactDecimalString(result.remaining) !== null;
         return finalizeRead({
             role: 'assistant',
-            content: `💰 **${result.message || labels.source}**\n\n📊 إجمالي التكلفة: ${invoiced}\n✅ المدفوع: ${paid}\n💳 المتبقي: ${remaining}\n\n📌 الحالة: ${result.status ?? labels.unknown}`,
+            content: `💰 **${result.message || labels.source}**\n\n📊 إجمالي التكلفة: ${invoiced}\n✅ المدفوع: ${paid}\n💳 المتبقي: ${remaining}${status}`,
             type: remainingOk ? 'warning' : 'info',
             data: result
         }, result, data.freshness, locale);
@@ -387,7 +397,7 @@ export const formatAIResponse = (data, locale = 'ar') => {
         const revenue = result.display?.period_revenue ?? result.today_revenue ?? result.period_revenue;
         return finalizeRead({
             role: 'assistant',
-            content: `📊 **${result.message}**\n\n👥 إجمالي المرضى: ${result.total_patients ?? labels.unknown}\n📆 مواعيد اليوم: ${result.today_appointments ?? labels.unknown}\n💵 الإيرادات: ${formatReadValue(revenue, locale)}`,
+            content: `**${result.message}**\n\n👥 إجمالي المرضى: ${result.total_patients ?? labels.unknown}\n📆 مواعيد اليوم: ${result.today_appointments ?? labels.unknown}\n💵 الإيرادات: ${formatReadValue(revenue, locale)}`,
             type: 'stats',
             data: result
         }, result, data.freshness, locale);
@@ -525,17 +535,30 @@ export const formatAIResponse = (data, locale = 'ar') => {
     if (tool === 'get_patients_with_balance') {
         const labels = labelsFor(locale);
         const display = result.display || {};
-        const balances = Array.isArray(display.balances) ? display.balances : [];
-        const patientsList = (result.patients || []).slice(0, 10).map((p, i) =>
-            `• ${p.name || labels.missing}: ${formatReadValue(balances[i] ?? p.balance, locale)}`
-        ).join('\n');
-        const totalEnv = display.total_outstanding ?? result.total_outstanding;
-        const hasRealValue = toExactDecimalString(totalEnv?.value ?? totalEnv) !== null;
+        const states = [display.status?.state, result.provenance?.status, data.freshness?.status];
+        const denied = states.some(state => state === 'redacted' || state === 'permission_redacted');
+        if (denied || states.includes('unavailable') || result.provenance?.unavailable) {
+            return finalizeRead({
+                role: 'assistant', type: 'warning',
+                content: denied ? labels.redacted : labels.unavailable,
+            }, result, data.freshness, locale);
+        }
+        // The server summary includes rounded amounts and a second copy of the
+        // list. Its count covers all matches, not just the returned page.
+        const count = result.count ?? result.message?.match(/المرضى المدينين\s*:\s*(\d+)/u)?.[1];
+        const heading = count == null ? labels.debtors : `${labels.debtors} (${count})`;
+        const total = formatReadValue('total_outstanding' in display ? display.total_outstanding : result.total_outstanding, locale);
+        const rows = (result.patients || []).map((patient, index) => ({
+            name: patient.name || labels.missing,
+            amount: formatReadValue(Array.isArray(display.balances) ? display.balances[index] : patient.balance, locale),
+        }));
+        const summary = `${labels.outstanding}: ${total}`;
         return finalizeRead({
             role: 'assistant',
-            content: `💳 **${result.message}**\n\n💰 إجمالي المستحق: ${formatReadValue(totalEnv, locale)}\n\n${patientsList || labels.missing}`,
-            type: hasRealValue ? 'warning' : 'info',
-            data: result
+            content: [heading, summary, ...rows.map(row => `${row.name}: ${row.amount}`)].join('\n'),
+            balanceList: { heading, total, rows },
+            type: 'info',
+            data: result,
         }, result, data.freshness, locale);
     }
 

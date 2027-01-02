@@ -6,15 +6,12 @@ import asyncio
 import hashlib
 import os
 import uuid
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timezone
-from pathlib import Path
-from typing import AsyncIterator
+from typing import AsyncIterator, Iterator
 
 import psycopg2
 import pytest
-from alembic import command
-from alembic.config import Config
 from cryptography.fernet import Fernet
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import create_engine, select, text
@@ -35,10 +32,17 @@ from backend.models.assistant import (
 from backend.routers.auth.dependencies import get_current_user
 from backend.scripts import preflight_migrations
 from backend.services.assistant_storage import store_assistant_action_draft
+from scripts.ops.synthetic_pg_harness import DisposablePostgresCluster, locate_pg_bin_dir
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-ALEMBIC_INI_PATH = REPO_ROOT / "backend" / "alembic.ini"
-ALEMBIC_SCRIPT_LOCATION = REPO_ROOT / "backend" / "alembic"
+
+def _to_asyncpg_url(pg_url: str) -> str:
+    if pg_url.startswith("postgresql+asyncpg://"):
+        return pg_url
+    if pg_url.startswith("postgres://"):
+        return "postgresql+asyncpg://" + pg_url[len("postgres://") :]
+    if pg_url.startswith("postgresql://"):
+        return "postgresql+asyncpg://" + pg_url[len("postgresql://") :]
+    return pg_url
 
 
 def _resolve_pg_base_url() -> str | None:
@@ -51,14 +55,12 @@ def _resolve_pg_base_url() -> str | None:
     return None
 
 
-def _to_asyncpg_url(pg_url: str) -> str:
-    if pg_url.startswith("postgresql+asyncpg://"):
-        return pg_url
-    if pg_url.startswith("postgres://"):
-        return "postgresql+asyncpg://" + pg_url[len("postgres://") :]
-    if pg_url.startswith("postgresql://"):
-        return "postgresql+asyncpg://" + pg_url[len("postgresql://") :]
-    return pg_url
+def _has_local_pg15_binaries() -> bool:
+    try:
+        locate_pg_bin_dir(preferred_major=15, require_major=15)
+        return True
+    except RuntimeError:
+        return False
 
 
 def _create_temp_pg_db(base_url: str) -> tuple[str, str]:
@@ -131,10 +133,30 @@ def _ensure_restricted_role(db_url: str) -> str:
     finally:
         engine.dispose()
 
-    # Build role-authenticated URL
     without_scheme = db_url.split("://", 1)[1]
     host_and_db = without_scheme.split("@", 1)[1]
     return f"postgresql://{role_name}:{role_pw}@{host_and_db}"
+
+
+@contextmanager
+def _isolated_pg_t015_database(base_url: str) -> Iterator[tuple[str, str]]:
+    if _has_local_pg15_binaries():
+        # CI PG release-gate supplies a restricted app login with local PG15 binaries.
+        # Use a disposable cluster for fixed fixture IDs and keep HTTP on its restricted role.
+        with DisposablePostgresCluster(preferred_major=15, require_major=15) as cluster:
+            cluster.run_migrations()
+            cluster.provision_restricted_roles()
+            yield cluster.owner_url, cluster.app_url
+        return
+
+    # Backend Tests + Security runs Postgres 15 as a service container without local server binaries.
+    db_name, db_url = _create_temp_pg_db(base_url)
+    try:
+        _run_alembic_upgrade(db_url)
+        restricted_url = _ensure_restricted_role(db_url)
+        yield db_url, restricted_url
+    finally:
+        _drop_temp_pg_db(base_url, db_name)
 
 
 @pytest.fixture(scope="module")
@@ -143,10 +165,7 @@ def pg_t015_env():
     if base_url is None:
         pytest.skip("PostgreSQL URL not configured for live T015 HTTP tests.")
 
-    db_name, db_url = _create_temp_pg_db(base_url)
-    try:
-        _run_alembic_upgrade(db_url)
-        restricted_url = _ensure_restricted_role(db_url)
+    with _isolated_pg_t015_database(base_url) as (db_url, restricted_url):
 
         sync_engine = create_engine(db_url, future=True)
         with sync_engine.begin() as conn:
@@ -245,8 +264,6 @@ def pg_t015_env():
             "restricted_url": restricted_url,
             "restricted_async_url": _to_asyncpg_url(restricted_url),
         }
-    finally:
-        _drop_temp_pg_db(base_url, db_name)
 
 
 @asynccontextmanager
